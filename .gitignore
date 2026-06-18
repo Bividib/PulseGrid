@@ -7,6 +7,9 @@ node_modules/
 dist/
 .vite/
 *.tsbuildinfo
+playwright-report/
+test-results/
+frontend/images/
 
 # Logs and runtime data
 logs/

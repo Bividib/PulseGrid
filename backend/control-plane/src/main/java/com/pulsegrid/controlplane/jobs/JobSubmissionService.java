@@ -21,14 +21,22 @@ import java.util.UUID;
 public class JobSubmissionService {
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final JobSubmissionValidator jobSubmissionValidator;
 
-    public JobSubmissionService(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper) {
+    public JobSubmissionService(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper, JobSubmissionValidator jobSubmissionValidator) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
+        this.jobSubmissionValidator = jobSubmissionValidator;
     }
 
     @Transactional
     public JobSubmissionResult submit(JobSubmissionRequest request) {
+
+        // need to have some validation service to protect bad requests 
+        if (!jobSubmissionValidator.validate(request)) {
+            throw new IllegalArgumentException("Invalid job submission request");
+        }
+
         UUID userId = request.userId() == null ? defaultUserId() : request.userId();
         UUID submissionId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();
