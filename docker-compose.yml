@@ -1,0 +1,139 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-pulsegrid}
+      POSTGRES_USER: ${POSTGRES_USER:-pulsegrid}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulsegrid}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pulsegrid} -d ${POSTGRES_DB:-pulsegrid}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  solace:
+    image: solace/solace-pubsub-standard:latest
+    shm_size: 1g
+    environment:
+      username_admin_globalaccesslevel: admin
+      username_admin_password: admin
+      system_scaling_maxconnectioncount: 100
+    ports:
+      - "8081:8080"
+      - "55555:55555"
+      - "8008:8008"
+
+  control-plane:
+    build:
+      context: .
+      dockerfile: backend/control-plane/Dockerfile
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-pulsegrid}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-pulsegrid}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-pulsegrid}
+      SOLACE_HOST: tcp://solace:55555
+      SOLACE_VPN: default
+      SOLACE_USERNAME: default
+      SOLACE_PASSWORD: default
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      solace:
+        condition: service_started
+
+  worker-eu-a:
+    build:
+      context: .
+      dockerfile: backend/worker-agent/Dockerfile
+    environment:
+      WORKER_ID: worker-eu-a
+      CLUSTER_REGION: eu
+      WORKER_CPU: 2
+      WORKER_MEMORY_MB: 2048
+    depends_on:
+      - solace
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - worker-logs:/workspace/logs
+
+  worker-eu-b:
+    build:
+      context: .
+      dockerfile: backend/worker-agent/Dockerfile
+    environment:
+      WORKER_ID: worker-eu-b
+      CLUSTER_REGION: eu
+      WORKER_CPU: 2
+      WORKER_MEMORY_MB: 2048
+    depends_on:
+      - solace
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - worker-logs:/workspace/logs
+
+  worker-eu-c:
+    build:
+      context: .
+      dockerfile: backend/worker-agent/Dockerfile
+    environment:
+      WORKER_ID: worker-eu-c
+      CLUSTER_REGION: eu
+      WORKER_CPU: 2
+      WORKER_MEMORY_MB: 2048
+    depends_on:
+      - solace
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - worker-logs:/workspace/logs
+
+  worker-am-a:
+    build:
+      context: .
+      dockerfile: backend/worker-agent/Dockerfile
+    environment:
+      WORKER_ID: worker-am-a
+      CLUSTER_REGION: am
+      WORKER_CPU: 2
+      WORKER_MEMORY_MB: 2048
+    depends_on:
+      - solace
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - worker-logs:/workspace/logs
+
+  worker-am-b:
+    build:
+      context: .
+      dockerfile: backend/worker-agent/Dockerfile
+    environment:
+      WORKER_ID: worker-am-b
+      CLUSTER_REGION: am
+      WORKER_CPU: 2
+      WORKER_MEMORY_MB: 2048
+    depends_on:
+      - solace
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - worker-logs:/workspace/logs
+
+  frontend:
+    image: node:24-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    volumes:
+      - ./frontend:/app
+    ports:
+      - "5173:5173"
+    depends_on:
+      - control-plane
+
+volumes:
+  postgres-data:
+  worker-logs:
+

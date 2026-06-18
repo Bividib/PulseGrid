@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: pulsegrid-worker-agent
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+pulsegrid:
+  messaging:
+    jms-enabled: false
+  worker:
+    id: ${WORKER_ID:worker-eu-a}
+    region: ${CLUSTER_REGION:eu}
+    cpu: ${WORKER_CPU:2}
+    memory-mb: ${WORKER_MEMORY_MB:2048}
+    vram-mb: ${WORKER_VRAM_MB:}
+    command-queue: q.pulsegrid.worker.${pulsegrid.worker.region}.${pulsegrid.worker.id}
+    heartbeat-interval-ms: 2000
+    tags:
+      tier: ${WORKER_TIER:small}
+      region: ${CLUSTER_REGION:eu}

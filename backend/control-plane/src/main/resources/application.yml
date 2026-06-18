@@ -1,0 +1,36 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: pulsegrid-control-plane
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/pulsegrid}
+    username: ${SPRING_DATASOURCE_USERNAME:pulsegrid}
+    password: ${SPRING_DATASOURCE_PASSWORD:pulsegrid}
+  flyway:
+    locations: classpath:db/migration
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+pulsegrid:
+  messaging:
+    jms-enabled: false
+  outbox:
+    enabled: false
+    poll-interval-ms: 1000
+  scheduler:
+    global-tick-ms: 5000
+  recovery:
+    sweep-interval-ms: 10000

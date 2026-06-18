@@ -1,0 +1,14 @@
+{
+  "name": "Example sleep job",
+  "image": "python:3.11",
+  "command": "python -c \"import time; print('start'); time.sleep(10); print('done')\"",
+  "regionMode": "ANY",
+  "requestedCpu": 1,
+  "requestedMemoryMb": 512,
+  "priority": 0,
+  "timeoutSeconds": 60,
+  "maxRetries": 1,
+  "environment": {},
+  "tags": {}
+}
+
