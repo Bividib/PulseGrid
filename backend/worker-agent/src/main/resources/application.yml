@@ -10,7 +10,12 @@ management:
 
 pulsegrid:
   messaging:
-    jms-enabled: false
+    jms-enabled: ${PULSEGRID_MESSAGING_JMS_ENABLED:false}
+    solace:
+      host: ${SOLACE_HOST:tcp://localhost:55555}
+      vpn: ${SOLACE_VPN:pulsegrid}
+      username: ${SOLACE_USERNAME:pulsegrid-worker}
+      password: ${SOLACE_PASSWORD:pulsegrid-worker}
   worker:
     id: ${WORKER_ID:worker-eu-a}
     region: ${CLUSTER_REGION:eu}
@@ -19,6 +24,7 @@ pulsegrid:
     vram-mb: ${WORKER_VRAM_MB:}
     command-queue: q.pulsegrid.worker.${pulsegrid.worker.region}.${pulsegrid.worker.id}
     heartbeat-interval-ms: 2000
+    artifact-root: ${PULSEGRID_WORKER_ARTIFACT_ROOT:./data/artifacts}
     tags:
       tier: ${WORKER_TIER:small}
       region: ${CLUSTER_REGION:eu}

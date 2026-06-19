@@ -12,6 +12,10 @@ public final class TopicNames {
         return "pulsegrid/command/cluster/" + region + "/place-attempt/v1";
     }
 
+    public static String clusterCancelAttempt(String region) {
+        return "pulsegrid/command/cluster/" + region + "/cancel-attempt/v1";
+    }
+
     public static String workerRunAttempt(String region, String workerId) {
         return "pulsegrid/command/worker/" + region + "/" + workerId + "/run-attempt/v1";
     }
@@ -38,6 +42,10 @@ public final class TopicNames {
 
     public static String attemptFailed(String region, String workerId) {
         return "pulsegrid/attempt/" + region + "/" + workerId + "/failed/v1";
+    }
+
+    public static String attemptCancelled(String region, String workerId) {
+        return "pulsegrid/attempt/" + region + "/" + workerId + "/cancelled/v1";
     }
 
     public static String clusterCapacitySnapshot(String region) {

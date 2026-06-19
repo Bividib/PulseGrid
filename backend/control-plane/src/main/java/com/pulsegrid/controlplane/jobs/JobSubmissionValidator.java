@@ -1,7 +1,9 @@
 package com.pulsegrid.controlplane.jobs;
 
 import com.pulsegrid.controlplane.api.JobController.JobSubmissionRequest;
+import org.springframework.stereotype.Component;
 
+@Component
 public class JobSubmissionValidator {
     
     public boolean validate(JobSubmissionRequest request) {

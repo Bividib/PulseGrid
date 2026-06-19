@@ -4,7 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsegrid.common.events.WorkerHeartbeatEvent;
 import com.pulsegrid.common.messaging.TopicNames;
 import com.pulsegrid.worker.config.WorkerProperties;
-import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -13,29 +14,25 @@ import java.time.Instant;
 import java.util.concurrent.atomic.AtomicLong;
 
 @Component
+@ConditionalOnProperty(name = "pulsegrid.messaging.jms-enabled", havingValue = "true")
 public class HeartbeatPublisher {
     private final WorkerProperties properties;
     private final ObjectMapper objectMapper;
-    private final ObjectProvider<JmsTemplate> jmsTemplateProvider;
+    private final JmsTemplate jmsTemplate;
     private final AtomicLong sequence = new AtomicLong();
 
     public HeartbeatPublisher(
             WorkerProperties properties,
             ObjectMapper objectMapper,
-            ObjectProvider<JmsTemplate> jmsTemplateProvider
+            @Qualifier("topicJmsTemplate") JmsTemplate jmsTemplate
     ) {
         this.properties = properties;
         this.objectMapper = objectMapper;
-        this.jmsTemplateProvider = jmsTemplateProvider;
+        this.jmsTemplate = jmsTemplate;
     }
 
     @Scheduled(fixedDelayString = "${pulsegrid.worker.heartbeat-interval-ms:2000}")
     public void publishHeartbeat() throws Exception {
-        JmsTemplate jmsTemplate = jmsTemplateProvider.getIfAvailable();
-        if (jmsTemplate == null) {
-            return;
-        }
-
         WorkerHeartbeatEvent event = new WorkerHeartbeatEvent(
                 properties.id(),
                 properties.region(),

@@ -1,12 +1,33 @@
+x-worker-environment: &worker-environment
+  SOLACE_HOST: tcp://solace:55555
+  SOLACE_VPN: ${SOLACE_VPN:-pulsegrid}
+  SOLACE_USERNAME: ${SOLACE_WORKER_USERNAME:-pulsegrid-worker}
+  SOLACE_PASSWORD: ${SOLACE_WORKER_PASSWORD:-pulsegrid-worker}
+  PULSEGRID_MESSAGING_JMS_ENABLED: "true"
+  PULSEGRID_WORKER_ARTIFACT_ROOT: /workspace/data/artifacts
+
+x-worker-service: &worker-service
+  build:
+    context: .
+    dockerfile: backend/worker-agent/Dockerfile
+  restart: unless-stopped
+  depends_on:
+    solace-init:
+      condition: service_completed_successfully
+  volumes:
+    - /var/run/docker.sock:/var/run/docker.sock
+    - worker-artifacts:/workspace/data/artifacts
+
 services:
   postgres:
-    image: postgres:16
+    image: postgres:16.9-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-pulsegrid}
       POSTGRES_USER: ${POSTGRES_USER:-pulsegrid}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulsegrid}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -14,126 +35,149 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+      start_period: 5s
+
+  postgres-migrate:
+    image: flyway/flyway:12.9.0-alpine
+    restart: "no"
+    command:
+      - "-url=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-pulsegrid}"
+      - "-user=${POSTGRES_USER:-pulsegrid}"
+      - "-password=${POSTGRES_PASSWORD:-pulsegrid}"
+      - "-connectRetries=60"
+      - "-validateMigrationNaming=true"
+      - "migrate"
+    volumes:
+      - ./backend/control-plane/src/main/resources/db/migration:/flyway/sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   solace:
-    image: solace/solace-pubsub-standard:latest
+    image: solace/solace-pubsub-standard:10.25.24
+    hostname: solace
+    restart: unless-stopped
     shm_size: 1g
+    ulimits:
+      core: 1
+      nofile:
+        soft: 1048576
+        hard: 1048576
     environment:
       username_admin_globalaccesslevel: admin
-      username_admin_password: admin
+      username_admin_password: ${SOLACE_ADMIN_PASSWORD:-admin}
       system_scaling_maxconnectioncount: 100
     ports:
-      - "8081:8080"
-      - "55555:55555"
-      - "8008:8008"
+      - "${SOLACE_BROKER_MANAGER_PORT:-8081}:8080"
+      - "${SOLACE_SMF_PORT:-55555}:55555"
+      - "${SOLACE_WEBSOCKET_PORT:-8008}:8008"
+    volumes:
+      - solace-data:/var/lib/solace
+
+  solace-init:
+    image: curlimages/curl:8.12.1
+    restart: "no"
+    entrypoint: ["/bin/sh", "/bootstrap/bootstrap.sh"]
+    environment:
+      SOLACE_SEMP_BASE_URL: http://solace:8080/SEMP/v2/config
+      SOLACE_ADMIN_USERNAME: admin
+      SOLACE_ADMIN_PASSWORD: ${SOLACE_ADMIN_PASSWORD:-admin}
+      SOLACE_VPN: ${SOLACE_VPN:-pulsegrid}
+      SOLACE_APP_PROFILE: ${SOLACE_APP_PROFILE:-pulsegrid-app}
+      SOLACE_APP_ACL: ${SOLACE_APP_ACL:-pulsegrid-app}
+      SOLACE_CONTROL_PLANE_USERNAME: ${SOLACE_CONTROL_PLANE_USERNAME:-pulsegrid-control-plane}
+      SOLACE_CONTROL_PLANE_PASSWORD: ${SOLACE_CONTROL_PLANE_PASSWORD:-pulsegrid-control-plane}
+      SOLACE_WORKER_USERNAME: ${SOLACE_WORKER_USERNAME:-pulsegrid-worker}
+      SOLACE_WORKER_PASSWORD: ${SOLACE_WORKER_PASSWORD:-pulsegrid-worker}
+      SOLACE_READY_TIMEOUT_SECONDS: 300
+    volumes:
+      - ./infra/solace:/bootstrap:ro
+    depends_on:
+      solace:
+        condition: service_started
 
   control-plane:
     build:
       context: .
       dockerfile: backend/control-plane/Dockerfile
+    restart: unless-stopped
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-pulsegrid}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-pulsegrid}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-pulsegrid}
       SOLACE_HOST: tcp://solace:55555
-      SOLACE_VPN: default
-      SOLACE_USERNAME: default
-      SOLACE_PASSWORD: default
+      SOLACE_VPN: ${SOLACE_VPN:-pulsegrid}
+      SOLACE_USERNAME: ${SOLACE_CONTROL_PLANE_USERNAME:-pulsegrid-control-plane}
+      SOLACE_PASSWORD: ${SOLACE_CONTROL_PLANE_PASSWORD:-pulsegrid-control-plane}
+      PULSEGRID_MESSAGING_JMS_ENABLED: "true"
+      PULSEGRID_OUTBOX_ENABLED: "true"
     ports:
-      - "8080:8080"
+      - "${CONTROL_PLANE_PORT:-8080}:8080"
     depends_on:
-      postgres:
-        condition: service_healthy
-      solace:
-        condition: service_started
+      postgres-migrate:
+        condition: service_completed_successfully
+      solace-init:
+        condition: service_completed_successfully
 
   worker-eu-a:
-    build:
-      context: .
-      dockerfile: backend/worker-agent/Dockerfile
+    <<: *worker-service
     environment:
+      <<: *worker-environment
       WORKER_ID: worker-eu-a
       CLUSTER_REGION: eu
       WORKER_CPU: 2
       WORKER_MEMORY_MB: 2048
-    depends_on:
-      - solace
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - worker-logs:/workspace/logs
 
   worker-eu-b:
-    build:
-      context: .
-      dockerfile: backend/worker-agent/Dockerfile
+    <<: *worker-service
     environment:
+      <<: *worker-environment
       WORKER_ID: worker-eu-b
       CLUSTER_REGION: eu
       WORKER_CPU: 2
       WORKER_MEMORY_MB: 2048
-    depends_on:
-      - solace
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - worker-logs:/workspace/logs
 
   worker-eu-c:
-    build:
-      context: .
-      dockerfile: backend/worker-agent/Dockerfile
+    <<: *worker-service
     environment:
+      <<: *worker-environment
       WORKER_ID: worker-eu-c
       CLUSTER_REGION: eu
       WORKER_CPU: 2
       WORKER_MEMORY_MB: 2048
-    depends_on:
-      - solace
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - worker-logs:/workspace/logs
 
   worker-am-a:
-    build:
-      context: .
-      dockerfile: backend/worker-agent/Dockerfile
+    <<: *worker-service
     environment:
+      <<: *worker-environment
       WORKER_ID: worker-am-a
       CLUSTER_REGION: am
       WORKER_CPU: 2
       WORKER_MEMORY_MB: 2048
-    depends_on:
-      - solace
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - worker-logs:/workspace/logs
 
   worker-am-b:
-    build:
-      context: .
-      dockerfile: backend/worker-agent/Dockerfile
+    <<: *worker-service
     environment:
+      <<: *worker-environment
       WORKER_ID: worker-am-b
       CLUSTER_REGION: am
       WORKER_CPU: 2
       WORKER_MEMORY_MB: 2048
-    depends_on:
-      - solace
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - worker-logs:/workspace/logs
 
   frontend:
     image: node:24-alpine
     working_dir: /app
     command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    restart: unless-stopped
     volumes:
       - ./frontend:/app
     ports:
-      - "5173:5173"
+      - "${FRONTEND_PORT:-5173}:5173"
     depends_on:
-      - control-plane
+      control-plane:
+        condition: service_started
 
 volumes:
   postgres-data:
-  worker-logs:
-
+  solace-data:
+  worker-artifacts:

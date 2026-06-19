@@ -1,6 +1,7 @@
 package com.pulsegrid.controlplane.outbox;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jms.core.JmsTemplate;
@@ -18,7 +19,10 @@ public class OutboxPublisher {
     private final JdbcTemplate jdbcTemplate;
     private final ObjectProvider<JmsTemplate> jmsTemplateProvider;
 
-    public OutboxPublisher(JdbcTemplate jdbcTemplate, ObjectProvider<JmsTemplate> jmsTemplateProvider) {
+    public OutboxPublisher(
+            JdbcTemplate jdbcTemplate,
+            @Qualifier("topicJmsTemplate") ObjectProvider<JmsTemplate> jmsTemplateProvider
+    ) {
         this.jdbcTemplate = jdbcTemplate;
         this.jmsTemplateProvider = jmsTemplateProvider;
     }

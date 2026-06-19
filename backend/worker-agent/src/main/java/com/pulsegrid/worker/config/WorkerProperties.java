@@ -12,6 +12,7 @@ public record WorkerProperties(
         int memoryMb,
         Integer vramMb,
         String commandQueue,
+        String artifactRoot,
         Map<String, String> tags
 ) {
 }

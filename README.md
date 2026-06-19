@@ -66,6 +66,44 @@ Start infrastructure and all local services with Docker Compose from the repo ro
 docker compose up --build
 ```
 
+Compose performs both infrastructure initialization stages automatically:
+
+```text
+postgres -> postgres-migrate (Flyway V1/V2)
+solace -> solace-init (SEMP VPN/users/queues/subscriptions)
+```
+
+The application containers wait for those one-shot services to complete successfully.
+
+Start only the preconfigured infrastructure:
+
+```powershell
+docker compose up -d postgres postgres-migrate solace solace-init
+```
+
+Useful local endpoints:
+
+```text
+PostgreSQL:     localhost:5432
+Solace Manager: http://localhost:8081
+Solace SMF:     localhost:55555
+Control plane:  http://localhost:8080
+Frontend:       http://localhost:5173
+```
+
+Default local infrastructure credentials are listed in `.env.example`. Copy that file to `.env` and replace the defaults before using the stack outside local development.
+
+Verify initialization:
+
+```powershell
+docker compose ps
+docker compose logs postgres-migrate
+docker compose logs solace-init
+
+docker compose exec postgres psql -U pulsegrid -d pulsegrid -c "\dt"
+curl.exe -u admin:admin "http://localhost:8081/SEMP/v2/config/msgVpns/pulsegrid/queues?count=100"
+```
+
 For local testing, the root helper script starts Docker dependencies plus local backend, workers, and frontend processes:
 
 ```powershell
