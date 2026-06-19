@@ -25,6 +25,9 @@ management:
         enabled: true
 
 pulsegrid:
+  admission:
+    max-timeout-seconds: ${PULSEGRID_ADMISSION_MAX_TIMEOUT_SECONDS:86400}
+    max-retries: ${PULSEGRID_ADMISSION_MAX_RETRIES:10}
   messaging:
     jms-enabled: ${PULSEGRID_MESSAGING_JMS_ENABLED:false}
     solace:
