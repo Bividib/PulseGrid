@@ -1,5 +1,6 @@
 package com.pulsegrid.controlplane.admission;
 
+import com.pulsegrid.controlplane.admission.policy.JobAdmissionPolicy;
 import com.pulsegrid.controlplane.api.JobSubmissionRequest;
 import com.pulsegrid.controlplane.support.JobSubmissionRequests;
 import org.junit.jupiter.api.Test;

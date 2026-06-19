@@ -30,6 +30,7 @@
         <solace.jms.version>10.30.1</solace.jms.version>
         <netty.version>4.2.13.Final</netty.version>
         <docker.java.version>3.7.1</docker.java.version>
+        <apache.commons.version>3.20.0</apache.commons.version>
     </properties>
 
     <dependencyManagement>
@@ -48,6 +49,11 @@
                 <groupId>com.github.docker-java</groupId>
                 <artifactId>docker-java-transport-httpclient5</artifactId>
                 <version>${docker.java.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-lang3</artifactId>
+                <version>${apache.commons.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
