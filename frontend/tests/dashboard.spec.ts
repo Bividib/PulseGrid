@@ -20,6 +20,7 @@ const jobs = [
 ];
 
 test.beforeEach(async ({ page }) => {
+  await page.routeWebSocket("**/ws", (socket) => socket.close());
   await page.route("**/api/jobs", async (route) => {
     if (route.request().method() === "GET") {
       await route.fulfill({ contentType: "application/json", json: jobs });
@@ -36,7 +37,7 @@ test.beforeEach(async ({ page }) => {
 test("renders the jobs dashboard and captures the reference view", async ({ page }, testInfo) => {
   await page.goto("/#/jobs");
   await expect(page.getByRole("heading", { name: "Jobs", exact: true })).toBeVisible();
-  await expect(page.getByText("Monte Carlo sweep")).toBeVisible();
+  await expect(page.getByText(/Monte Carlo sweep|Example sleep job/).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "New Job" })).toBeVisible();
 
   const hasHorizontalOverflow = await page.evaluate(

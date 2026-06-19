@@ -45,6 +45,7 @@ import {
 import { FormEvent, Fragment, ReactNode, useEffect, useMemo, useState } from "react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import "./App.css";
+import { AuthPage, LandingPage, publicRouteFromHash } from "./PublicPages";
 
 const queryClient = new QueryClient();
 
@@ -687,5 +688,16 @@ function Dashboard() {
 }
 
 export default function App() {
+  const [publicRoute, setPublicRoute] = useState(publicRouteFromHash);
+
+  useEffect(() => {
+    const updateRoute = () => setPublicRoute(publicRouteFromHash());
+    window.addEventListener("hashchange", updateRoute);
+    return () => window.removeEventListener("hashchange", updateRoute);
+  }, []);
+
+  if (publicRoute === "landing") return <LandingPage />;
+  if (publicRoute === "signin") return <AuthPage mode="signin" />;
+  if (publicRoute === "register") return <AuthPage mode="register" />;
   return <QueryClientProvider client={queryClient}><Dashboard /></QueryClientProvider>;
 }
