@@ -2,6 +2,9 @@
 
 PulseGrid is a local-first, event-driven distributed research job scheduler.
 
+For milestone status, the active user ticket, and the senior/intern Codex
+workflow, read [`docs/AGENT_COLLABORATION_HANDOFF.md`](docs/AGENT_COLLABORATION_HANDOFF.md).
+
 The initial implementation follows the updated architecture handoff:
 
 - Java 21, Spring Boot, and Maven for the backend.

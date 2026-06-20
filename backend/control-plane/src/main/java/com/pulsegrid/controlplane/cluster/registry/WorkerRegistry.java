@@ -32,16 +32,16 @@ public class WorkerRegistry {
                 .forEach(snapshot -> workers.put(snapshot.workerId(), snapshot));
     }
 
-    public List<WorkerSnapshot> markStaleWorkers(){
+    // public List<WorkerSnapshot> markStaleWorkers(){
 
-        Set<UUID> keys = workers.keySet();
+    //     Set<UUID> keys = workers.keySet();
 
-        for (UUID curUuid : keys){
-            workers.computeIfPresent(curUuid, (uuid,snapshot) -> {
-                
-            });
-        }
-    }
+    //     for (UUID curUuid : keys){
+    //         // workers.computeIfPresent(curUuid, (uuid,snapshot) -> {
+
+    //         // });
+    //     }
+    // }
 
     public WorkerRegistryUpdate recordHeartbeat(WorkerHeartbeatEvent event) {
         AtomicReference<WorkerRegistryUpdate> result = new AtomicReference<>();
