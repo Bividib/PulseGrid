@@ -123,7 +123,8 @@ services:
     <<: *worker-service
     environment:
       <<: *worker-environment
-      WORKER_ID: worker-eu-a
+      WORKER_ID: 20000000-0000-0000-0000-000000000001
+      WORKER_NAME: worker-eu-a
       CLUSTER_REGION: eu
       WORKER_CPU: 2
       WORKER_MEMORY_MB: 2048
@@ -132,7 +133,8 @@ services:
     <<: *worker-service
     environment:
       <<: *worker-environment
-      WORKER_ID: worker-eu-b
+      WORKER_ID: 20000000-0000-0000-0000-000000000002
+      WORKER_NAME: worker-eu-b
       CLUSTER_REGION: eu
       WORKER_CPU: 2
       WORKER_MEMORY_MB: 2048
@@ -141,7 +143,8 @@ services:
     <<: *worker-service
     environment:
       <<: *worker-environment
-      WORKER_ID: worker-eu-c
+      WORKER_ID: 20000000-0000-0000-0000-000000000003
+      WORKER_NAME: worker-eu-c
       CLUSTER_REGION: eu
       WORKER_CPU: 2
       WORKER_MEMORY_MB: 2048
@@ -150,7 +153,8 @@ services:
     <<: *worker-service
     environment:
       <<: *worker-environment
-      WORKER_ID: worker-am-a
+      WORKER_ID: 20000000-0000-0000-0000-000000000004
+      WORKER_NAME: worker-am-a
       CLUSTER_REGION: am
       WORKER_CPU: 2
       WORKER_MEMORY_MB: 2048
@@ -159,7 +163,8 @@ services:
     <<: *worker-service
     environment:
       <<: *worker-environment
-      WORKER_ID: worker-am-b
+      WORKER_ID: 20000000-0000-0000-0000-000000000005
+      WORKER_NAME: worker-am-b
       CLUSTER_REGION: am
       WORKER_CPU: 2
       WORKER_MEMORY_MB: 2048

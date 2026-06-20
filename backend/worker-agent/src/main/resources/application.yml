@@ -17,12 +17,13 @@ pulsegrid:
       username: ${SOLACE_USERNAME:pulsegrid-worker}
       password: ${SOLACE_PASSWORD:pulsegrid-worker}
   worker:
-    id: ${WORKER_ID:worker-eu-a}
+    id: ${WORKER_ID:20000000-0000-0000-0000-000000000001}
+    name: ${WORKER_NAME:worker-eu-a}
     region: ${CLUSTER_REGION:eu}
     cpu: ${WORKER_CPU:2}
     memory-mb: ${WORKER_MEMORY_MB:2048}
     vram-mb: ${WORKER_VRAM_MB:}
-    command-queue: q.pulsegrid.worker.${pulsegrid.worker.region}.${pulsegrid.worker.id}
+    command-queue: q.pulsegrid.worker.${pulsegrid.worker.region}.${pulsegrid.worker.name}
     heartbeat-interval-ms: 2000
     artifact-root: ${PULSEGRID_WORKER_ARTIFACT_ROOT:./data/artifacts}
     tags:

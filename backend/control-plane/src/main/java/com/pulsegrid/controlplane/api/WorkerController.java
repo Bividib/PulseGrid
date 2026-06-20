@@ -1,6 +1,7 @@
 package com.pulsegrid.controlplane.api;
 
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistry;
+import com.pulsegrid.controlplane.cluster.registry.WorkerView;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -17,7 +18,7 @@ public class WorkerController {
     }
 
     @GetMapping
-    public Collection<WorkerRegistry.WorkerSnapshot> list() {
+    public Collection<WorkerView> list() {
         return workerRegistry.list();
     }
 }

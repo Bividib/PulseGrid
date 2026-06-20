@@ -4,6 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsegrid.common.domain.JobStatus;
 import com.pulsegrid.common.domain.OutboxStatus;
+import com.pulsegrid.common.events.EventEnvelope;
+import com.pulsegrid.common.events.JobQueuedEvent;
+import com.pulsegrid.common.messaging.MessageTypes;
 import com.pulsegrid.common.messaging.TopicNames;
 import com.pulsegrid.controlplane.admission.JobAdmissionController;
 import com.pulsegrid.controlplane.api.JobSubmissionRequest;
@@ -88,10 +91,14 @@ public class JobSubmissionService {
         );
 
         if (dueNow) {
-            Map<String, Object> payload = Map.of(
-                    "submissionId", submissionId,
-                    "jobId", jobId,
-                    "status", initialStatus.name()
+            UUID eventId = UUID.randomUUID();
+            EventEnvelope<JobQueuedEvent> envelope = new EventEnvelope<>(
+                    eventId,
+                    MessageTypes.JOB_QUEUED,
+                    "v1",
+                    jobId,
+                    now,
+                    new JobQueuedEvent(submissionId, jobId, now)
             );
 
             jdbcTemplate.update("""
@@ -100,10 +107,10 @@ public class JobSubmissionService {
                         publish_attempts, available_at, created_at
                     ) VALUES (?, 'job', ?, 'job.queued', ?, ?, ?, 0, ?, ?)
                     """,
-                    UUID.randomUUID(),
+                    eventId,
                     jobId,
                     TopicNames.JOB_QUEUED,
-                    jsonb(payload),
+                    jsonb(envelope),
                     OutboxStatus.PENDING.name(),
                     now,
                     now

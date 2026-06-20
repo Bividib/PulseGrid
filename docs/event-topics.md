@@ -58,6 +58,33 @@ pulsegrid/cluster/{region}/placement-rejected/v1
 pulsegrid/ui/user/{userId}/job/{jobId}/status/v1
 ```
 
+## Message Envelope
+
+JSON messages use the shared `EventEnvelope<T>` contract:
+
+```json
+{
+  "eventId": "f45cd00f-6eaf-4ac1-8662-d7e276f9ec5c",
+  "eventType": "job.queued",
+  "version": "v1",
+  "correlationId": "8fcbe8f2-fc7a-4d6a-8930-aa63e6b75afb",
+  "occurredAt": "2026-06-20T12:00:00Z",
+  "payload": {}
+}
+```
+
+The outbox event ID and envelope event ID are the same. JMS messages also carry
+`pulsegrid_message_id`, `pulsegrid_correlation_id`, `pulsegrid_message_type`, and
+`pulsegrid_message_version` properties. Consumers must validate the envelope type,
+version, and typed payload before dispatching to domain or execution code.
+
+The polling outbox provides at-least-once delivery. Rows are claimed with a short
+availability lease, published outside the database transaction, and then marked
+`PUBLISHED`. Failures become `FAILED` with capped exponential backoff; exhausted
+messages become application-level `DEAD_LETTER` rows. A broker publish followed by
+a database failure can produce a duplicate, so consumers must use the stable
+message ID for idempotency.
+
 The beginning implementation publishes heartbeats persistently because the control plane consumes them from `q.pulsegrid.metrics`. A later optimization may use direct topic subscriptions for ephemeral heartbeat delivery. Commands and lifecycle/outbox events remain persistent.
 
 ## Verification

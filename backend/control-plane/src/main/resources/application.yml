@@ -38,8 +38,15 @@ pulsegrid:
   outbox:
     enabled: ${PULSEGRID_OUTBOX_ENABLED:false}
     poll-interval-ms: 1000
+    batch-size: 100
+    max-publish-attempts: 8
+    claim-duration: 30s
+    retry-base-delay: 1s
+    retry-max-delay: 5m
   scheduler:
     global-tick-ms: 5000
     cluster-capacity-ttl-seconds: 30
+  worker-registry:
+    stale-after: 10s
   recovery:
     sweep-interval-ms: 10000

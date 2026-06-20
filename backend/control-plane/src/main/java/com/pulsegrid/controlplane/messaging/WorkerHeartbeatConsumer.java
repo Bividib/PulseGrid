@@ -1,7 +1,9 @@
 package com.pulsegrid.controlplane.messaging;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pulsegrid.common.events.EventEnvelope;
 import com.pulsegrid.common.events.WorkerHeartbeatEvent;
+import com.pulsegrid.common.messaging.MessageTypes;
 import com.pulsegrid.controlplane.cluster.regional.RegionalClusterManager;
 import org.springframework.jms.annotation.JmsListener;
 import org.springframework.stereotype.Component;
@@ -18,7 +20,11 @@ public class WorkerHeartbeatConsumer {
 
     @JmsListener(destination = "q.pulsegrid.metrics", containerFactory = "jmsListenerContainerFactory")
     public void consume(String message) throws Exception {
-        regionalClusterManager.handleHeartbeat(objectMapper.readValue(message, WorkerHeartbeatEvent.class));
+        var envelopeType = objectMapper.getTypeFactory()
+                .constructParametricType(EventEnvelope.class, WorkerHeartbeatEvent.class);
+        EventEnvelope<WorkerHeartbeatEvent> envelope = objectMapper.readValue(message, envelopeType);
+        envelope.requireType(MessageTypes.WORKER_HEARTBEAT);
+        regionalClusterManager.handleHeartbeat(envelope.payload());
     }
 }
 

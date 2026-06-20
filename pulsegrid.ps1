@@ -19,11 +19,11 @@ $PidDir = Join-Path $RuntimeDir "pids"
 $LogDir = Join-Path $RuntimeDir "logs"
 
 $Workers = @(
-    @{ Name = "worker-eu-a"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
-    @{ Name = "worker-eu-b"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
-    @{ Name = "worker-eu-c"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
-    @{ Name = "worker-am-a"; Region = "am"; Cpu = "2"; MemoryMb = "2048" },
-    @{ Name = "worker-am-b"; Region = "am"; Cpu = "2"; MemoryMb = "2048" }
+    @{ Id = "20000000-0000-0000-0000-000000000001"; Name = "worker-eu-a"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
+    @{ Id = "20000000-0000-0000-0000-000000000002"; Name = "worker-eu-b"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
+    @{ Id = "20000000-0000-0000-0000-000000000003"; Name = "worker-eu-c"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
+    @{ Id = "20000000-0000-0000-0000-000000000004"; Name = "worker-am-a"; Region = "am"; Cpu = "2"; MemoryMb = "2048" },
+    @{ Id = "20000000-0000-0000-0000-000000000005"; Name = "worker-am-b"; Region = "am"; Cpu = "2"; MemoryMb = "2048" }
 )
 
 function Initialize-Runtime {
@@ -333,7 +333,8 @@ java -jar '$controlPlaneJar'
         foreach ($worker in $Workers) {
             $workerCommand = @"
 Remove-Item Env:DEBUG -ErrorAction SilentlyContinue
-`$env:WORKER_ID = '$($worker.Name)'
+`$env:WORKER_ID = '$($worker.Id)'
+`$env:WORKER_NAME = '$($worker.Name)'
 `$env:CLUSTER_REGION = '$($worker.Region)'
 `$env:WORKER_CPU = '$($worker.Cpu)'
 `$env:WORKER_MEMORY_MB = '$($worker.MemoryMb)'

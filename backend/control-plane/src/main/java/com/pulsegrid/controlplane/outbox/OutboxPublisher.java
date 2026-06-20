@@ -1,62 +1,62 @@
 package com.pulsegrid.controlplane.outbox;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 
 @Service
 @ConditionalOnProperty(name = "pulsegrid.outbox.enabled", havingValue = "true")
 public class OutboxPublisher {
-    private final JdbcTemplate jdbcTemplate;
+    private static final Logger log = LoggerFactory.getLogger(OutboxPublisher.class);
+
+    private final OutboxStore outboxStore;
     private final ObjectProvider<JmsTemplate> jmsTemplateProvider;
 
     public OutboxPublisher(
-            JdbcTemplate jdbcTemplate,
+            OutboxStore outboxStore,
             @Qualifier("topicJmsTemplate") ObjectProvider<JmsTemplate> jmsTemplateProvider
     ) {
-        this.jdbcTemplate = jdbcTemplate;
+        this.outboxStore = outboxStore;
         this.jmsTemplateProvider = jmsTemplateProvider;
     }
 
     @Scheduled(fixedDelayString = "${pulsegrid.outbox.poll-interval-ms:1000}")
-    @Transactional
     public void publishPendingBatch() {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT id, topic, payload
-                FROM outbox_events
-                WHERE status = 'PENDING'
-                  AND available_at <= now()
-                ORDER BY created_at
-                LIMIT 500
-                FOR UPDATE SKIP LOCKED
-                """);
-
         JmsTemplate jmsTemplate = jmsTemplateProvider.getIfAvailable();
-        if (jmsTemplate == null || rows.isEmpty()) {
+        if (jmsTemplate == null) {
             return;
         }
 
-        for (Map<String, Object> row : rows) {
-            UUID id = (UUID) row.get("id");
-            String topic = (String) row.get("topic");
-            String payload = String.valueOf(row.get("payload"));
+        for (OutboxMessage message : outboxStore.claimDueBatch()) {
+            publishOne(jmsTemplate, message);
+        }
+    }
 
-            jmsTemplate.convertAndSend(topic, payload);
-            jdbcTemplate.update("""
-                    UPDATE outbox_events
-                    SET status = 'PUBLISHED', published_at = now(), publish_attempts = publish_attempts + 1
-                    WHERE id = ?
-                    """, id);
+    private void publishOne(JmsTemplate jmsTemplate, OutboxMessage message) {
+        try {
+            jmsTemplate.convertAndSend(message.topic(), message.payload(), jmsMessage -> {
+                jmsMessage.setJMSCorrelationID(message.correlationId().toString());
+                jmsMessage.setStringProperty("pulsegrid_message_id", message.id().toString());
+                jmsMessage.setStringProperty("pulsegrid_correlation_id", message.correlationId().toString());
+                jmsMessage.setStringProperty("pulsegrid_message_type", message.eventType());
+                jmsMessage.setStringProperty("pulsegrid_message_version", "v1");
+                return jmsMessage;
+            });
+            outboxStore.markPublished(message.id());
+        } catch (RuntimeException ex) {
+            log.warn(
+                    "Failed to publish outbox message {} to {} on attempt {}.",
+                    message.id(),
+                    message.topic(),
+                    message.publishAttempts() + 1,
+                    ex
+            );
+            outboxStore.markPublishFailed(message.id(), message.publishAttempts(), ex.getMessage());
         }
     }
 }
-

@@ -2,12 +2,18 @@ package com.pulsegrid.common.events;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
 
 public record WorkerHeartbeatEvent(
-        String workerId,
+        UUID workerId,
+        UUID workerSessionId,
+        String workerName,
         String region,
         long heartbeatSequence,
         String status,
+        int totalCpu,
+        int totalMemoryMb,
+        Integer totalVramMb,
         int availableCpu,
         int availableMemoryMb,
         Integer availableVramMb,
