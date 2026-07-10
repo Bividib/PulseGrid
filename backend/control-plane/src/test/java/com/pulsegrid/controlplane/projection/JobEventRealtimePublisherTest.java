@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -80,5 +81,36 @@ class JobEventRealtimePublisherTest {
         assertThat(json.get("payload").has("exitCode")).isTrue();
         assertThat(json.get("payload").has("fencingToken")).isFalse();
         verify(repository).findAfter(row.cursor(), 100);
+    }
+
+    @Test
+    void doesNotAdvanceCursorWhenBroadcastFails() {
+        JobEventCursor cursor = new JobEventCursor(
+                UUID.fromString("90000000-0000-0000-0000-000000000001"),
+                Instant.parse("2026-06-20T12:00:00Z")
+        );
+        JobEventProjectionRow row = new JobEventProjectionRow(
+                UUID.fromString("90000000-0000-0000-0000-000000000002"),
+                "attempt.failed",
+                UUID.fromString("30000000-0000-0000-0000-000000000001"),
+                UUID.fromString("40000000-0000-0000-0000-000000000001"),
+                "RETRYING",
+                "FAILED",
+                "demo-job",
+                Map.of("failureReason", "boom"),
+                Instant.parse("2026-06-20T12:00:05Z")
+        );
+        when(repository.latestCursor()).thenReturn(Optional.of(cursor));
+        when(repository.findAfter(cursor, 100)).thenReturn(List.of(row));
+        org.mockito.Mockito.doThrow(new IllegalStateException("websocket unavailable"))
+                .when(webSocketHandler)
+                .broadcast(org.mockito.ArgumentMatchers.anyString());
+
+        publisher.publishNewEvents();
+        publisher.publishNewEvents();
+        publisher.publishNewEvents();
+
+        verify(repository, times(2)).findAfter(cursor, 100);
+        verify(repository, never()).findAfter(row.cursor(), 100);
     }
 }

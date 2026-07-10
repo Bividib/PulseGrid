@@ -111,8 +111,11 @@ services:
       SOLACE_PASSWORD: ${SOLACE_CONTROL_PLANE_PASSWORD:-pulsegrid-control-plane}
       PULSEGRID_MESSAGING_JMS_ENABLED: "true"
       PULSEGRID_OUTBOX_ENABLED: "true"
+      PULSEGRID_ARTIFACTS_ROOT: /workspace/data/artifacts
     ports:
       - "${CONTROL_PLANE_PORT:-8080}:8080"
+    volumes:
+      - worker-artifacts:/workspace/data/artifacts:ro
     depends_on:
       postgres-migrate:
         condition: service_completed_successfully

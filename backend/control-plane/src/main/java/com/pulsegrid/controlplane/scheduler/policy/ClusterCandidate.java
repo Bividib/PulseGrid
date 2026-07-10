@@ -14,6 +14,7 @@ public record ClusterCandidate(
         ClusterStatus status,
         boolean capacityFresh,
         ResourceProfile availableResources,
+        ResourceProfile workerAvailableResources,
         int queueDepth,
         Map<String, String> tags,
         Instant lastCapacityReportAt
@@ -21,6 +22,9 @@ public record ClusterCandidate(
     public ClusterCandidate {
         if (availableResources == null) {
             throw new IllegalArgumentException("availableResources must not be null.");
+        }
+        if (workerAvailableResources == null) {
+            throw new IllegalArgumentException("workerAvailableResources must not be null.");
         }
         tags = Map.copyOf(tags == null ? Map.of() : tags);
     }

@@ -48,7 +48,7 @@ public class JdbcJobEventProjectionRepository implements JobEventProjectionRepos
                 sqlLoader.load("projection/find-job-events-after.sql"),
                 new MapSqlParameterSource()
                         .addValue("cursorCreatedAt", cursor == null ? null : Timestamp.from(cursor.createdAt()))
-                        .addValue("cursorEventId", cursor == null ? null : cursor.eventId().toString())
+                        .addValue("cursorEventId", cursor == null ? null : cursor.eventId())
                         .addValue("limit", limit),
                 (resultSet, rowNumber) -> row(resultSet)
         );

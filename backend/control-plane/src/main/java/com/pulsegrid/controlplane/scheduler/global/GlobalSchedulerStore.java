@@ -188,6 +188,11 @@ public class GlobalSchedulerStore implements GlobalSchedulerRepository {
                 ClusterStatus.valueOf(resultSet.getString("status")),
                 capacityFresh(lastCapacityReportAt, capacitySnapshot),
                 availableResources(resultSet, capacitySnapshot),
+                ResourceProfile.of(
+                        resultSet.getInt("worker_available_cpu"),
+                        resultSet.getInt("worker_available_memory_mb"),
+                        resultSet.getObject("worker_available_vram_mb", Integer.class)
+                ),
                 resultSet.getInt("queue_depth"),
                 jsonbMapper.readStringMap(resultSet.getString("tags")),
                 lastCapacityReportAt

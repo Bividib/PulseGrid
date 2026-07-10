@@ -2,6 +2,7 @@ package com.pulsegrid.controlplane.jobs;
 
 import com.pulsegrid.controlplane.persistence.JsonbMapper;
 import com.pulsegrid.controlplane.persistence.SqlLoader;
+import com.pulsegrid.controlplane.api.BadRequestException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -38,7 +39,7 @@ public class JdbcJobRuntimeReader implements JobRuntimeReader {
             NamedParameterJdbcTemplate jdbcTemplate,
             JsonbMapper jsonbMapper,
             SqlLoader sqlLoader,
-            @Value("${pulsegrid.artifacts.root:./.pulsegrid/artifacts}") String artifactRoot
+            @Value("${pulsegrid.artifacts.root:./data/artifacts}") String artifactRoot
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.jsonbMapper = jsonbMapper;
@@ -150,7 +151,7 @@ public class JdbcJobRuntimeReader implements JobRuntimeReader {
         if ("stdout".equals(stream) || "stderr".equals(stream)) {
             return stream;
         }
-        throw new IllegalArgumentException("Log stream must be stdout or stderr.");
+        throw new BadRequestException("Log stream must be stdout or stderr.");
     }
 
     private int boundMaxLines(int maxLines) {

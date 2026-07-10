@@ -72,17 +72,27 @@ public class ClusterCapacityReporter {
     }
 
     private Integer nullableSumVram(List<WorkerSnapshot> workers) {
-        if (workers.stream().anyMatch(worker -> worker.totalVramMb() == null)) {
-            return null;
+        int total = 0;
+        boolean sawVramWorker = false;
+        for (WorkerSnapshot worker : workers) {
+            if (worker.totalVramMb() != null) {
+                total += worker.totalVramMb();
+                sawVramWorker = true;
+            }
         }
-        return workers.stream().mapToInt(WorkerSnapshot::totalVramMb).sum();
+        return sawVramWorker ? total : null;
     }
 
     private Integer nullableAvailableVram(List<WorkerSnapshot> workers) {
-        if (workers.stream().anyMatch(worker -> worker.availableVramMb() == null)) {
-            return null;
+        int total = 0;
+        boolean sawVramWorker = false;
+        for (WorkerSnapshot worker : workers) {
+            if (worker.availableVramMb() != null) {
+                total += worker.availableVramMb();
+                sawVramWorker = true;
+            }
         }
-        return workers.stream().mapToInt(WorkerSnapshot::availableVramMb).sum();
+        return sawVramWorker ? total : null;
     }
 
     private Integer minNullable(Integer left, Integer right) {

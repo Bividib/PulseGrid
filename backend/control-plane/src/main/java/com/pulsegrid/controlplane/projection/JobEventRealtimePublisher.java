@@ -47,16 +47,23 @@ public class JobEventRealtimePublisher {
 
         List<JobEventProjectionRow> rows = repository.findAfter(cursor.get(), BATCH_LIMIT);
         for (JobEventProjectionRow row : rows) {
-            broadcast(row);
+            if (!broadcast(row)) {
+                return;
+            }
             cursor.set(row.cursor());
         }
     }
 
-    private void broadcast(JobEventProjectionRow row) {
+    private boolean broadcast(JobEventProjectionRow row) {
         try {
             webSocketHandler.broadcast(objectMapper.writeValueAsString(projectionService.toUiEvent(row)));
+            return true;
         } catch (JsonProcessingException ex) {
             log.warn("Failed to serialize UI realtime event {}.", row.eventId(), ex);
+            return false;
+        } catch (RuntimeException ex) {
+            log.warn("Failed to broadcast UI realtime event {}.", row.eventId(), ex);
+            return false;
         }
     }
 }

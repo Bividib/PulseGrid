@@ -5,4 +5,4 @@ SET status = :status,
     updated_at = :updatedAt
 WHERE id = :jobId
   AND current_attempt_id IS NULL
-  AND status IN ('QUEUED', 'RETRYING')
+  AND status IN ('CREATED', 'QUEUED', 'RETRYING')

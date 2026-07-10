@@ -29,6 +29,15 @@ class BestFitClusterPolicyTest {
     }
 
     @Test
+    void rejectsClusterWhenOnlyAggregateCapacityFits() {
+        JobCandidate job = job(new RegionConstraint(RegionMode.ANY, null), ResourceProfile.of(3, 1024, null));
+
+        assertThat(policy.chooseCluster(job, List.of(
+                cluster("00000000-0000-0000-0000-000000000001", "eu", ClusterStatus.HEALTHY, true, 6, 6144, null, 2, 2048, null, 0)
+        ))).isEmpty();
+    }
+
+    @Test
     void requireRegionDoesNotFallBack() {
         JobCandidate job = job(new RegionConstraint(RegionMode.REQUIRE, "eu"), ResourceProfile.of(4, 4096, null));
 
@@ -89,6 +98,34 @@ class BestFitClusterPolicyTest {
                 status,
                 capacityFresh,
                 ResourceProfile.of(cpu, memoryMb, vramMb),
+                ResourceProfile.of(cpu, memoryMb, vramMb),
+                queueDepth,
+                Map.of(),
+                Instant.parse("2026-06-19T12:00:00Z")
+        );
+    }
+
+    private ClusterCandidate cluster(
+            String clusterId,
+            String region,
+            ClusterStatus status,
+            boolean capacityFresh,
+            int cpu,
+            int memoryMb,
+            Integer vramMb,
+            int workerCpu,
+            int workerMemoryMb,
+            Integer workerVramMb,
+            int queueDepth
+    ) {
+        return new ClusterCandidate(
+                UUID.fromString(clusterId),
+                region + "-cluster",
+                region,
+                status,
+                capacityFresh,
+                ResourceProfile.of(cpu, memoryMb, vramMb),
+                ResourceProfile.of(workerCpu, workerMemoryMb, workerVramMb),
                 queueDepth,
                 Map.of(),
                 Instant.parse("2026-06-19T12:00:00Z")

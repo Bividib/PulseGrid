@@ -33,7 +33,7 @@ class ClusterCapacityReporterTest {
     @Test
     void refreshClusterPublishesFreshCapacityAfterDurableReservations() {
         when(workerRegistry.liveSnapshotsForCluster(CLUSTER_ID))
-                .thenReturn(List.of(worker("a", 2, 2048), worker("b", 2, 2048)));
+                .thenReturn(List.of(worker("a", 2, 2048, null), worker("b", 2, 2048, null)));
         when(repository.load(CLUSTER_ID))
                 .thenReturn(new ClusterCapacityLoad(1, 512, 0, 1, 2));
 
@@ -48,7 +48,25 @@ class ClusterCapacityReporterTest {
         assertThat(snapshot.getValue().queueDepth()).isEqualTo(2);
     }
 
-    private WorkerSnapshot worker(String suffix, int availableCpu, int availableMemoryMb) {
+    @Test
+    void refreshClusterSumsVramAcrossGpuWorkersInMixedCluster() {
+        when(workerRegistry.liveSnapshotsForCluster(CLUSTER_ID))
+                .thenReturn(List.of(
+                        worker("cpu", 2, 2048, null),
+                        worker("gpu-a", 2, 4096, 8192),
+                        worker("gpu-b", 1, 2048, 4096)
+                ));
+        when(repository.load(CLUSTER_ID))
+                .thenReturn(new ClusterCapacityLoad(1, 512, 2048, 1, 2));
+
+        reporter.refreshCluster(CLUSTER_ID);
+
+        ArgumentCaptor<ClusterCapacitySnapshot> snapshot = ArgumentCaptor.forClass(ClusterCapacitySnapshot.class);
+        verify(repository).persist(snapshot.capture(), org.mockito.Mockito.eq(NOW));
+        assertThat(snapshot.getValue().availableVramMb()).isEqualTo(10240);
+    }
+
+    private WorkerSnapshot worker(String suffix, int availableCpu, int availableMemoryMb, Integer availableVramMb) {
         return new WorkerSnapshot(
                 UUID.nameUUIDFromBytes(("worker-" + suffix).getBytes(java.nio.charset.StandardCharsets.UTF_8)),
                 UUID.randomUUID(),
@@ -59,10 +77,10 @@ class ClusterCapacityReporterTest {
                 WorkerStatus.HEALTHY,
                 2,
                 2048,
-                null,
+                availableVramMb,
                 availableCpu,
                 availableMemoryMb,
-                null,
+                availableVramMb,
                 null,
                 Map.of(),
                 NOW,

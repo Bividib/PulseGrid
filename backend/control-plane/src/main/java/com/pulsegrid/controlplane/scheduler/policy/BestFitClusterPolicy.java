@@ -17,6 +17,7 @@ public final class BestFitClusterPolicy implements GlobalClusterSelectionPolicy 
                 .filter(ClusterCandidate::capacityFresh)
                 .filter(cluster -> job.regionConstraint().allows(cluster.region()))
                 .filter(cluster -> cluster.availableResources().fits(job.resources()))
+                .filter(cluster -> cluster.workerAvailableResources().fits(job.resources()))
                 .min(bestFitOrder(job))
                 .map(cluster -> new ClusterChoice(cluster.clusterId(), cluster.region()));
     }

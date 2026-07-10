@@ -54,8 +54,8 @@ public class GlobalExceptionHandler {
         ));
     }
 
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<ApiErrorResponse> handleInvalidArgument(IllegalArgumentException exception) {
+    @ExceptionHandler(BadRequestException.class)
+    public ResponseEntity<ApiErrorResponse> handleBadRequest(BadRequestException exception) {
         return ResponseEntity.badRequest().body(new ApiErrorResponse(
                 "INVALID_REQUEST",
                 exception.getMessage(),

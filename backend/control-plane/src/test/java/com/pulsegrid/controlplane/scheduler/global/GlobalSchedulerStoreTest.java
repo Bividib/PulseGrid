@@ -68,6 +68,8 @@ class GlobalSchedulerStoreTest {
         ArgumentCaptor<SqlParameterSource> params = ArgumentCaptor.forClass(SqlParameterSource.class);
         verify(jdbcTemplate).query(sql.capture(), params.capture(), any(RowMapper.class));
         assertThat(sql.getValue()).contains("FOR UPDATE OF j SKIP LOCKED");
+        assertThat(sql.getValue()).contains("j.status = 'CREATED'");
+        assertThat(sql.getValue()).contains("s.scheduled_for <= now()");
         assertThat(((MapSqlParameterSource) params.getValue()).getValue("limit")).isEqualTo(50);
     }
 
@@ -169,6 +171,9 @@ class GlobalSchedulerStoreTest {
                   "available_vram_mb": null
                 }
                 """);
+        when(resultSet.getInt("worker_available_cpu")).thenReturn(2);
+        when(resultSet.getInt("worker_available_memory_mb")).thenReturn(2048);
+        when(resultSet.getObject("worker_available_vram_mb", Integer.class)).thenReturn(null);
         when(resultSet.getInt("queue_depth")).thenReturn(0);
         when(resultSet.getString("tags")).thenReturn("{}");
         return resultSet;
