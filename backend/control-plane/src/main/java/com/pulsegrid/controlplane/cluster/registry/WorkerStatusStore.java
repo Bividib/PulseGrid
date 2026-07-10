@@ -1,34 +1,33 @@
 package com.pulsegrid.controlplane.cluster.registry;
 
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.pulsegrid.controlplane.persistence.SqlLoader;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 
 @Repository
-public class WorkerStatusStore {
-    private final JdbcTemplate jdbcTemplate;
+public class WorkerStatusStore implements WorkerStatusWriter {
+    private final NamedParameterJdbcTemplate jdbcTemplate;
+    private final SqlLoader sqlLoader;
 
-    public WorkerStatusStore(JdbcTemplate jdbcTemplate) {
+    public WorkerStatusStore(NamedParameterJdbcTemplate jdbcTemplate, SqlLoader sqlLoader) {
         this.jdbcTemplate = jdbcTemplate;
+        this.sqlLoader = sqlLoader;
     }
 
+    @Override
     public void persistTransition(WorkerSnapshot snapshot) {
-        jdbcTemplate.update("""
-                UPDATE workers
-                SET status = ?,
-                    last_seen_at = ?,
-                    last_status_change_at = ?,
-                    updated_at = ?
-                WHERE id = ?
-                  AND status <> ?
-                """,
-                snapshot.status().name(),
-                Timestamp.from(snapshot.receivedAt()),
-                Timestamp.from(snapshot.receivedAt()),
-                Timestamp.from(snapshot.receivedAt()),
-                snapshot.workerId(),
-                snapshot.status().name()
+        Timestamp receivedAt = Timestamp.from(snapshot.receivedAt());
+        jdbcTemplate.update(
+                sqlLoader.load("workers/persist-status-transition.sql"),
+                new MapSqlParameterSource()
+                        .addValue("status", snapshot.status().name())
+                        .addValue("lastSeenAt", receivedAt)
+                        .addValue("lastStatusChangeAt", receivedAt)
+                        .addValue("updatedAt", receivedAt)
+                        .addValue("workerId", snapshot.workerId())
         );
     }
 }

@@ -1,6 +1,7 @@
 package com.pulsegrid.worker.heartbeat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pulsegrid.common.domain.WorkerStatus;
 import com.pulsegrid.common.events.EventEnvelope;
 import com.pulsegrid.common.events.WorkerHeartbeatEvent;
 import com.pulsegrid.common.messaging.MessageTypes;
@@ -47,7 +48,7 @@ public class HeartbeatPublisher {
                 properties.name(),
                 properties.region(),
                 sequence.incrementAndGet(),
-                "HEALTHY",
+                WorkerStatus.HEALTHY.name(),
                 properties.cpu(),
                 properties.memoryMb(),
                 properties.vramMb(),

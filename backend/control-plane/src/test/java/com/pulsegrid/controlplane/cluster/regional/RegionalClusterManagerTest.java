@@ -5,7 +5,7 @@ import com.pulsegrid.common.events.WorkerHeartbeatEvent;
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistry;
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistryUpdate;
 import com.pulsegrid.controlplane.cluster.registry.WorkerSnapshot;
-import com.pulsegrid.controlplane.cluster.registry.WorkerStatusStore;
+import com.pulsegrid.controlplane.cluster.registry.WorkerStatusWriter;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -19,8 +19,9 @@ import static org.mockito.Mockito.when;
 
 class RegionalClusterManagerTest {
     private final WorkerRegistry registry = mock(WorkerRegistry.class);
-    private final WorkerStatusStore statusStore = mock(WorkerStatusStore.class);
-    private final RegionalClusterManager manager = new RegionalClusterManager(registry, statusStore);
+    private final WorkerStatusWriter statusWriter = mock(WorkerStatusWriter.class);
+    private final RegionalPlacementService placementService = mock(RegionalPlacementService.class);
+    private final RegionalClusterManager manager = new RegionalClusterManager(registry, statusWriter, placementService);
 
     @Test
     void statusTransitionIsPersisted() {
@@ -31,7 +32,7 @@ class RegionalClusterManagerTest {
 
         manager.handleHeartbeat(heartbeat);
 
-        verify(statusStore).persistTransition(snapshot);
+        verify(statusWriter).persistTransition(snapshot);
     }
 
     @Test
@@ -43,7 +44,7 @@ class RegionalClusterManagerTest {
 
         manager.handleHeartbeat(heartbeat);
 
-        verify(statusStore, never()).persistTransition(snapshot);
+        verify(statusWriter, never()).persistTransition(snapshot);
     }
 
     private WorkerHeartbeatEvent heartbeat() {

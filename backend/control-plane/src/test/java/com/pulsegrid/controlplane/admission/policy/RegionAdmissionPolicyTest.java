@@ -1,6 +1,7 @@
 package com.pulsegrid.controlplane.admission.policy;
 
 import com.pulsegrid.common.domain.RegionMode;
+import com.pulsegrid.common.resources.ResourceProfile;
 import com.pulsegrid.controlplane.admission.AdmissionViolation;
 import com.pulsegrid.controlplane.admission.ClusterCapacity;
 import com.pulsegrid.controlplane.admission.ClusterCapacityCatalog;
@@ -82,6 +83,6 @@ class RegionAdmissionPolicyTest {
     }
 
     private ClusterCapacity euCluster() {
-        return new ClusterCapacity("eu", "HEALTHY", 6, 6144, null);
+        return new ClusterCapacity("eu", "HEALTHY", ResourceProfile.of(6, 6144, null));
     }
 }

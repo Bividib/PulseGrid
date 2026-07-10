@@ -20,7 +20,7 @@ import static org.mockito.Mockito.when;
 
 @SuppressWarnings("unchecked")
 class OutboxPublisherTest {
-    private final OutboxStore outboxStore = mock(OutboxStore.class);
+    private final OutboxMessageStore outboxStore = mock(OutboxMessageStore.class);
     private final ObjectProvider<JmsTemplate> templateProvider = mock(ObjectProvider.class);
     private final JmsTemplate jmsTemplate = mock(JmsTemplate.class);
     private final OutboxPublisher publisher = new OutboxPublisher(outboxStore, templateProvider);

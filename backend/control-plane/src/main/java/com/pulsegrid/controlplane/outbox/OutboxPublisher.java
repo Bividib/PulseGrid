@@ -14,11 +14,11 @@ import org.springframework.stereotype.Service;
 public class OutboxPublisher {
     private static final Logger log = LoggerFactory.getLogger(OutboxPublisher.class);
 
-    private final OutboxStore outboxStore;
+    private final OutboxMessageStore outboxStore;
     private final ObjectProvider<JmsTemplate> jmsTemplateProvider;
 
     public OutboxPublisher(
-            OutboxStore outboxStore,
+            OutboxMessageStore outboxStore,
             @Qualifier("topicJmsTemplate") ObjectProvider<JmsTemplate> jmsTemplateProvider
     ) {
         this.outboxStore = outboxStore;

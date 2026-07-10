@@ -9,13 +9,14 @@ import java.util.List;
 import java.util.UUID;
 
 @Service
-public class ClusterQueryService {
+public class ClusterQueryService implements ClusterReader {
     private final JdbcTemplate jdbcTemplate;
 
     public ClusterQueryService(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    @Override
     public List<ClusterView> list() {
         return jdbcTemplate.query("""
                 SELECT id, name, region, status, total_cpu, total_memory_mb, total_vram_mb,

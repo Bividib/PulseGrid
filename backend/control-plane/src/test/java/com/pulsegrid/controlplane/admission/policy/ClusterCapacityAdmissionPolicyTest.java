@@ -1,6 +1,7 @@
 package com.pulsegrid.controlplane.admission.policy;
 
 import com.pulsegrid.common.domain.RegionMode;
+import com.pulsegrid.common.resources.ResourceProfile;
 import com.pulsegrid.controlplane.admission.AdmissionViolation;
 import com.pulsegrid.controlplane.admission.ClusterCapacity;
 import com.pulsegrid.controlplane.admission.ClusterCapacityCatalog;
@@ -107,7 +108,7 @@ class ClusterCapacityAdmissionPolicyTest {
     @Test
     void nullConfiguredTotalsAreHandledAsInsufficient() {
         ClusterCapacityAdmissionPolicy policy = policy(
-                new ClusterCapacity("unknown", "HEALTHY", null, null, null)
+                new ClusterCapacity("unknown", "HEALTHY", new ResourceProfile(null, null, null))
         );
 
         assertThat(policy.evaluate(new JobSubmissionRequestBuilder()
@@ -122,7 +123,7 @@ class ClusterCapacityAdmissionPolicyTest {
     @Test
     void clusterStatusDoesNotAffectPermanentAdmissionCapacity() {
         ClusterCapacityAdmissionPolicy policy = policy(
-                new ClusterCapacity("eu", "OFFLINE", 8, 16384, null)
+                new ClusterCapacity("eu", "OFFLINE", ResourceProfile.of(8, 16384, null))
         );
 
         assertThat(policy.evaluate(new JobSubmissionRequestBuilder()
@@ -136,6 +137,6 @@ class ClusterCapacityAdmissionPolicyTest {
     }
 
     private ClusterCapacity cluster(String region, Integer cpu, Integer memoryMb, Integer vramMb) {
-        return new ClusterCapacity(region, "HEALTHY", cpu, memoryMb, vramMb);
+        return new ClusterCapacity(region, "HEALTHY", new ResourceProfile(cpu, memoryMb, vramMb));
     }
 }

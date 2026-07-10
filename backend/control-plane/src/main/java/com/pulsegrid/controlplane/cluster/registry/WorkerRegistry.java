@@ -9,9 +9,10 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
 
 @Component
@@ -32,16 +33,25 @@ public class WorkerRegistry {
                 .forEach(snapshot -> workers.put(snapshot.workerId(), snapshot));
     }
 
-    // public List<WorkerSnapshot> markStaleWorkers(){
+    public List<WorkerSnapshot> markStaleWorkers() {
+        Queue<WorkerSnapshot> stale = new ConcurrentLinkedQueue<>();
+        Instant now = clock.instant();
 
-    //     Set<UUID> keys = workers.keySet();
+        for (UUID curUuid : workers.keySet()) {
+            workers.computeIfPresent(curUuid, (uuid, snapshot) -> {
+                if (snapshot.status() == WorkerStatus.HEALTHY
+                        && snapshot.receivedAt() != null
+                        && isStale(snapshot, now)) {
+                    WorkerSnapshot newSnapshot = WorkerSnapshot.withStatus(snapshot, WorkerStatus.SUSPECT);
+                    stale.add(newSnapshot);
+                    return newSnapshot;
+                }
+                return snapshot;
+            });
+        }
 
-    //     for (UUID curUuid : keys){
-    //         // workers.computeIfPresent(curUuid, (uuid,snapshot) -> {
-
-    //         // });
-    //     }
-    // }
+        return List.copyOf(stale);
+    }
 
     public WorkerRegistryUpdate recordHeartbeat(WorkerHeartbeatEvent event) {
         AtomicReference<WorkerRegistryUpdate> result = new AtomicReference<>();
@@ -100,6 +110,15 @@ public class WorkerRegistry {
                 .toList();
     }
 
+    public List<WorkerSnapshot> liveSnapshotsForCluster(UUID clusterId) {
+        Instant now = clock.instant();
+        return workers.values().stream()
+                .filter(snapshot -> snapshot.clusterId().equals(clusterId))
+                .filter(snapshot -> !isStale(snapshot, now))
+                .sorted(Comparator.comparing(WorkerSnapshot::region).thenComparing(WorkerSnapshot::workerName))
+                .toList();
+    }
+
     public WorkerSnapshot get(UUID workerId) {
         WorkerSnapshot snapshot = workers.get(workerId);
         if (snapshot == null) {
@@ -109,8 +128,6 @@ public class WorkerRegistry {
     }
 
     private WorkerView view(WorkerSnapshot snapshot, Instant now) {
-        boolean stale = snapshot.receivedAt() == null
-                || !snapshot.receivedAt().plus(properties.getStaleAfter()).isAfter(now);
         return new WorkerView(
                 snapshot.workerId(),
                 snapshot.workerSessionId(),
@@ -119,7 +136,7 @@ public class WorkerRegistry {
                 snapshot.region(),
                 snapshot.heartbeatSequence(),
                 snapshot.status(),
-                stale,
+                isStale(snapshot, now),
                 snapshot.totalCpu(),
                 snapshot.totalMemoryMb(),
                 snapshot.totalVramMb(),

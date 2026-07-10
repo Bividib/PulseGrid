@@ -1,10 +1,10 @@
 package com.pulsegrid.controlplane.admission;
 
+import com.pulsegrid.common.resources.ResourceProfile;
+
 public record ClusterCapacity(
         String region,
         String status,
-        Integer totalCpu,
-        Integer totalMemoryMb,
-        Integer totalVramMb
+        ResourceProfile totalResources
 ) {
 }

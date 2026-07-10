@@ -1,6 +1,8 @@
 package com.pulsegrid.controlplane.api;
 
 import com.pulsegrid.common.domain.RegionMode;
+import com.pulsegrid.common.resources.ResourceProfile;
+import com.pulsegrid.common.scheduling.RegionConstraint;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -31,4 +33,11 @@ public record JobSubmissionRequest(
         Instant scheduledFor,
         Map<String, String> tags
 ) {
+    public ResourceProfile resources() {
+        return ResourceProfile.of(requestedCpu, requestedMemoryMb, requestedVramMb);
+    }
+
+    public RegionConstraint regionConstraint() {
+        return new RegionConstraint(regionMode, preferredRegion);
+    }
 }
