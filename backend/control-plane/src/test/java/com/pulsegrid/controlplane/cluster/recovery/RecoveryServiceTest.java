@@ -10,6 +10,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -39,5 +40,13 @@ class RecoveryServiceTest {
                 NOW,
                 "Attempt lease expired before the worker reported a terminal result."
         );
+    }
+
+    @Test
+    void recoverySqlIncludesCancelRequestedJobs() {
+        String sql = new com.pulsegrid.controlplane.persistence.SqlLoader(new org.springframework.core.io.DefaultResourceLoader())
+                .load("recovery/find-expired-active-attempts.sql");
+
+        assertThat(sql).contains("'CANCEL_REQUESTED'");
     }
 }

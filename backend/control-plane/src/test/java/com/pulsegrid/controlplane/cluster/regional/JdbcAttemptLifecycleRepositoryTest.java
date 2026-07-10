@@ -55,7 +55,9 @@ class JdbcAttemptLifecycleRepositoryTest {
 
         assertThat(result.status()).isEqualTo(AttemptLifecycleStatus.RECORDED);
         ArgumentCaptor<SqlParameterSource> updates = ArgumentCaptor.forClass(SqlParameterSource.class);
-        verify(jdbcTemplate, times(3)).update(anyString(), updates.capture());
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate, times(3)).update(sql.capture(), updates.capture());
+        assertThat(sql.getAllValues().get(0)).contains("lease_expires_at = NULL");
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(0)).getValue("status")).isEqualTo("RUNNING");
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(1)).getValue("status")).isEqualTo("RUNNING");
     }

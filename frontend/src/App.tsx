@@ -96,7 +96,7 @@ type Worker = {
   id: string;
   name: string;
   cluster: string;
-  status: "Healthy" | "Degraded" | "Offline";
+  status: string;
   cpu: number;
   memory: number;
   runningJobs: number;
@@ -228,12 +228,23 @@ function mapWorker(row: ApiWorker, runningJobs: number): Worker {
     id: row.workerId,
     name: row.workerName,
     cluster: row.region,
-    status: row.stale || row.status === "OFFLINE" ? "Offline" : row.status === "DEGRADED" ? "Degraded" : "Healthy",
+    status: workerStatusLabel(row),
     cpu: utilization(row.totalCpu, row.availableCpu),
     memory: utilization(row.totalMemoryMb, row.availableMemoryMb),
     runningJobs,
     heartbeat: relativeTime(row.receivedAt ?? row.observedAt),
   };
+}
+
+function workerStatusLabel(row: ApiWorker) {
+  if (row.stale || row.status === "OFFLINE") {
+    return "Offline";
+  }
+  return titleCaseStatus(row.status);
+}
+
+function workerStatusNeedsAttention(status: string) {
+  return !["Healthy", "Registered", "Offline"].includes(status);
 }
 
 function mapCluster(cluster: ApiCluster, workerRows: ApiWorker[], jobRows: ApiJobSummary[]): Cluster {
@@ -812,7 +823,7 @@ function ClusterDetailPage({ clusterId, clusters, workers, jobs }: { clusterId: 
         <section className="panel worker-health">
           <div className="panel-title"><h2>Worker health</h2><FilterControl>All workers</FilterControl></div>
           <div className="health-content">
-            <div className="health-list"><span><i className="green" />Healthy <b>{clusterWorkers.filter((worker) => worker.status === "Healthy").length}</b><em /></span><span><i className="amber" />Degraded <b>{clusterWorkers.filter((worker) => worker.status === "Degraded").length}</b><em /></span><span><i className="red" />Unhealthy <b>0</b><em /></span><span><i className="gray" />Offline <b>{clusterWorkers.filter((worker) => worker.status === "Offline").length}</b><em /></span></div>
+            <div className="health-list"><span><i className="green" />Healthy <b>{clusterWorkers.filter((worker) => worker.status === "Healthy").length}</b><em /></span><span><i className="amber" />Degraded <b>{clusterWorkers.filter((worker) => ["Degraded", "Suspect", "Draining"].includes(worker.status)).length}</b><em /></span><span><i className="red" />Unhealthy <b>{clusterWorkers.filter((worker) => worker.status === "Unhealthy").length}</b><em /></span><span><i className="gray" />Offline <b>{clusterWorkers.filter((worker) => worker.status === "Offline").length}</b><em /></span></div>
             <div className="donut"><strong>{clusterWorkers.length}</strong><span>Total</span></div>
           </div>
           <div className="normal-banner"><CheckCircle2 size={17} />Cluster is operating normally</div>
@@ -843,8 +854,8 @@ function WorkersPage({ workers }: { workers: Worker[] }) {
             <div className="table-row" key={worker.id}>
               <span className="name-cell"><Server size={20} /><span><strong>{worker.name}</strong><small>{worker.id}</small></span></span>
               <Region name={worker.cluster} /><span><StatusBadge status={worker.status} /></span>
-              <span className="capacity-cell"><b>{worker.cpu}%</b><ProgressBar value={worker.cpu} warning={worker.status === "Degraded"} /></span>
-              <span className="capacity-cell"><b>{worker.memory}%</b><ProgressBar value={worker.memory} warning={worker.status === "Degraded"} /></span>
+              <span className="capacity-cell"><b>{worker.cpu}%</b><ProgressBar value={worker.cpu} warning={workerStatusNeedsAttention(worker.status)} /></span>
+              <span className="capacity-cell"><b>{worker.memory}%</b><ProgressBar value={worker.memory} warning={workerStatusNeedsAttention(worker.status)} /></span>
               <span>{worker.runningJobs}</span><span>May 22, 2025 10:24:31 AM<small>{worker.heartbeat}</small></span><span><Ellipsis size={18} /></span>
             </div>
           ))}
