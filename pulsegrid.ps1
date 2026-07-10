@@ -341,6 +341,7 @@ function Start-Stack {
 
     $controlPlaneJar = Get-JarPath "control-plane"
     $workerJar = Get-JarPath "worker-agent"
+    $artifactRoot = Join-Path $RuntimeDir "artifacts"
 
     $controlPlaneCommand = @"
 Remove-Item Env:DEBUG -ErrorAction SilentlyContinue
@@ -353,6 +354,7 @@ Remove-Item Env:DEBUG -ErrorAction SilentlyContinue
 `$env:SOLACE_PASSWORD = 'pulsegrid-control-plane'
 `$env:PULSEGRID_MESSAGING_JMS_ENABLED = 'true'
 `$env:PULSEGRID_OUTBOX_ENABLED = 'true'
+`$env:PULSEGRID_ARTIFACTS_ROOT = '$($artifactRoot -replace "\\", "\\")'
 java -jar '$controlPlaneJar'
 "@
 
@@ -372,7 +374,7 @@ Remove-Item Env:DEBUG -ErrorAction SilentlyContinue
 `$env:SOLACE_USERNAME = 'pulsegrid-worker'
 `$env:SOLACE_PASSWORD = 'pulsegrid-worker'
 `$env:PULSEGRID_MESSAGING_JMS_ENABLED = 'true'
-`$env:PULSEGRID_WORKER_ARTIFACT_ROOT = '$((Join-Path $RuntimeDir "artifacts") -replace "\\", "\\")'
+`$env:PULSEGRID_WORKER_ARTIFACT_ROOT = '$($artifactRoot -replace "\\", "\\")'
 java -jar '$workerJar'
 "@
             Start-ManagedProcess -Name $worker.Name -WorkingDirectory $Root -Command $workerCommand

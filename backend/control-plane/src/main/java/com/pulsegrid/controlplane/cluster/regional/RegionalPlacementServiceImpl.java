@@ -52,30 +52,52 @@ public class RegionalPlacementServiceImpl implements RegionalPlacementService {
                 .filter(worker -> resourceManager.canFit(request.resources(), worker.availableResources()))
                 .toList();
 
-        Optional<WorkerSnapshot> chosenWorker = localPlacementPolicy.chooseWorker(request, eligibleWorkers)
-                .flatMap(choice -> findChosenWorker(eligibleWorkers, choice));
-
-        if (chosenWorker.isEmpty()) {
-            RegionalPlacementResult result = RegionalPlacementResult.skipped(
-                    RegionalPlacementStatus.NO_ELIGIBLE_WORKER,
-                    request.jobId(),
-                    request.attemptId(),
-                    null,
-                    "No live worker in region " + request.region() + " could fit the placement request."
-            );
-            log.info("Regional placement skipped: {}", result);
-            recordPlacementRejected(request, result, clock.instant());
-            return result;
-        }
-
-        RegionalPlacementResult result = regionalPlacementRepository.assign(request, chosenWorker.get());
-        if (!result.assigned()) {
-            log.info("Regional placement did not assign attempt: {}", result);
-            if (retryable(result.status())) {
-                recordPlacementRejected(request, result, clock.instant());
+        List<WorkerSnapshot> remainingWorkers = eligibleWorkers;
+        RegionalPlacementResult lastWorkerRejection = null;
+        while (!remainingWorkers.isEmpty()) {
+            List<WorkerSnapshot> candidates = remainingWorkers;
+            Optional<WorkerSnapshot> chosenWorker = localPlacementPolicy.chooseWorker(request, candidates)
+                    .flatMap(choice -> findChosenWorker(candidates, choice));
+            if (chosenWorker.isEmpty()) {
+                break;
             }
+
+            RegionalPlacementResult result = regionalPlacementRepository.assign(request, chosenWorker.get());
+            if (result.assigned()) {
+                return result;
+            }
+            if (!canRetryDifferentWorker(result.status())) {
+                log.info("Regional placement did not assign attempt: {}", result);
+                if (shouldRecordPlacementRejected(result.status())) {
+                    recordPlacementRejected(request, result, clock.instant());
+                }
+                return result;
+            }
+
+            log.info("Regional placement rejected worker {} for attempt {} with status {}; trying another worker if available.",
+                    chosenWorker.get().workerName(),
+                    request.attemptId(),
+                    result.status());
+            lastWorkerRejection = result;
+            remainingWorkers = withoutWorker(remainingWorkers, chosenWorker.get());
         }
+
+        RegionalPlacementResult result = lastWorkerRejection == null
+                ? noEligibleWorker(request)
+                : lastWorkerRejection;
+        log.info("Regional placement skipped: {}", result);
+        recordPlacementRejected(request, result, clock.instant());
         return result;
+    }
+
+    private RegionalPlacementResult noEligibleWorker(WorkerPlacementRequest request) {
+        return RegionalPlacementResult.skipped(
+                RegionalPlacementStatus.NO_ELIGIBLE_WORKER,
+                request.jobId(),
+                request.attemptId(),
+                null,
+                "No live worker in region " + request.region() + " could fit the placement request."
+        );
     }
 
     private void recordPlacementRejected(WorkerPlacementRequest request, RegionalPlacementResult result, Instant now) {
@@ -87,7 +109,11 @@ public class RegionalPlacementServiceImpl implements RegionalPlacementService {
         log.info("Recorded placement rejection for attempt {} with lifecycle result {}.", request.attemptId(), lifecycleResult);
     }
 
-    private boolean retryable(RegionalPlacementStatus status) {
+    private boolean canRetryDifferentWorker(RegionalPlacementStatus status) {
+        return status == RegionalPlacementStatus.INSUFFICIENT_CAPACITY;
+    }
+
+    private boolean shouldRecordPlacementRejected(RegionalPlacementStatus status) {
         return status == RegionalPlacementStatus.NO_ELIGIBLE_WORKER
                 || status == RegionalPlacementStatus.WORKER_NOT_AVAILABLE
                 || status == RegionalPlacementStatus.INSUFFICIENT_CAPACITY;
@@ -97,5 +123,11 @@ public class RegionalPlacementServiceImpl implements RegionalPlacementService {
         return workers.stream()
                 .filter(worker -> worker.workerId().equals(choice.workerId()))
                 .findFirst();
+    }
+
+    private List<WorkerSnapshot> withoutWorker(List<WorkerSnapshot> workers, WorkerSnapshot rejectedWorker) {
+        return workers.stream()
+                .filter(worker -> !worker.workerId().equals(rejectedWorker.workerId()))
+                .toList();
     }
 }
