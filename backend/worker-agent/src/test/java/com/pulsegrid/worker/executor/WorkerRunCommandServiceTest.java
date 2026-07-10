@@ -61,6 +61,38 @@ class WorkerRunCommandServiceTest {
     }
 
     @Test
+    void terminalExecutionIsRemovedFromActiveMapButStillDeduplicated() throws Exception {
+        FakeJobExecutor executor = new FakeJobExecutor(ExecutionResult.succeeded(NOW.plusSeconds(2)));
+        WorkerRunCommandService service = service(executor);
+        RunAttemptCommand command = command();
+
+        service.accept(command);
+
+        org.assertj.core.api.Assertions.assertThat(activeExecutionCount(service)).isZero();
+
+        service.accept(command);
+
+        org.assertj.core.api.Assertions.assertThat(executor.startCount()).isEqualTo(1);
+        org.assertj.core.api.Assertions.assertThat(activeExecutionCount(service)).isZero();
+    }
+
+    @Test
+    void rejectedTaskSubmissionDoesNotLeaveActiveExecution() throws Exception {
+        WorkerRunCommandService service = service(
+                new FakeJobExecutor(ExecutionResult.succeeded(NOW.plusSeconds(2))),
+                task -> {
+                    throw new IllegalStateException("executor rejected");
+                }
+        );
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.accept(command()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("executor rejected");
+
+        org.assertj.core.api.Assertions.assertThat(activeExecutionCount(service)).isZero();
+    }
+
+    @Test
     void failedExecutionPublishesFailedLifecycleEvent() {
         FakeJobExecutor executor = new FakeJobExecutor(ExecutionResult.failed(2, "Container exited with status 2.", NOW.plusSeconds(2)));
         WorkerRunCommandService service = service(executor);
@@ -163,6 +195,13 @@ class WorkerRunCommandServiceTest {
                 "user requested cancellation",
                 NOW
         );
+    }
+
+    private int activeExecutionCount(WorkerRunCommandService service) throws Exception {
+        java.lang.reflect.Field field = WorkerRunCommandService.class.getDeclaredField("executions");
+        field.setAccessible(true);
+        java.util.Map<?, ?> executions = (java.util.Map<?, ?>) field.get(service);
+        return executions.size();
     }
 
     private static final class FakeJobExecutor implements JobExecutor {

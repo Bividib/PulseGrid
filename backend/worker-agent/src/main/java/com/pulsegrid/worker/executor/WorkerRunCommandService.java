@@ -13,6 +13,9 @@ import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -22,6 +25,7 @@ import java.util.concurrent.ConcurrentMap;
 @Service
 public class WorkerRunCommandService {
     private static final Logger log = LoggerFactory.getLogger(WorkerRunCommandService.class);
+    private static final int TERMINAL_EXECUTION_CACHE_SIZE = 2048;
 
     private final JobExecutor jobExecutor;
     private final ArtifactStore artifactStore;
@@ -29,6 +33,14 @@ public class WorkerRunCommandService {
     private final TaskExecutor taskExecutor;
     private final Clock clock;
     private final ConcurrentMap<UUID, ActiveExecution> executions = new ConcurrentHashMap<>();
+    private final Map<UUID, ExecutionFingerprint> terminalExecutions = Collections.synchronizedMap(
+            new LinkedHashMap<>(128, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<UUID, ExecutionFingerprint> eldest) {
+                    return size() > TERMINAL_EXECUTION_CACHE_SIZE;
+                }
+            }
+    );
 
     public WorkerRunCommandService(
             JobExecutor jobExecutor,
@@ -46,6 +58,13 @@ public class WorkerRunCommandService {
     }
 
     public void accept(RunAttemptCommand command) {
+        ExecutionFingerprint terminalExecution = terminalExecutions.get(command.attemptId());
+        if (terminalExecution != null) {
+            terminalExecution.requireSameAssignment(command);
+            log.info("Ignoring duplicate run command for terminal attempt {}.", command.attemptId());
+            return;
+        }
+
         ActiveExecution candidate = new ActiveExecution(command);
         ActiveExecution existing = executions.putIfAbsent(command.attemptId(), candidate);
         if (existing != null) {
@@ -53,7 +72,12 @@ public class WorkerRunCommandService {
             log.info("Ignoring duplicate run command for attempt {}.", command.attemptId());
             return;
         }
-        taskExecutor.execute(() -> run(candidate));
+        try {
+            taskExecutor.execute(() -> run(candidate));
+        } catch (RuntimeException ex) {
+            executions.remove(command.attemptId(), candidate);
+            throw ex;
+        }
     }
 
     public void cancel(CancelWorkerAttemptCommand command) {
@@ -94,7 +118,6 @@ public class WorkerRunCommandService {
                         handle.startedAt(),
                         result.finishedAt()
                 );
-                execution.markTerminal();
             } else if (result.succeeded()) {
                 artifactStore.writeTerminalMetadata(
                         command,
@@ -107,7 +130,6 @@ public class WorkerRunCommandService {
                         result.finishedAt()
                 );
                 lifecyclePublisher.publishCompleted(command, paths, result.finishedAt());
-                execution.markTerminal();
             } else {
                 publishFailure(
                         command,
@@ -118,7 +140,6 @@ public class WorkerRunCommandService {
                         handle.startedAt(),
                         result.finishedAt()
                 );
-                execution.markTerminal();
             }
         } catch (Exception ex) {
             if (handle == null) {
@@ -147,7 +168,10 @@ public class WorkerRunCommandService {
                     );
                 }
             }
+        } finally {
             execution.markTerminal();
+            terminalExecutions.put(command.attemptId(), ExecutionFingerprint.from(command));
+            executions.remove(command.attemptId(), execution);
         }
     }
 
@@ -238,6 +262,31 @@ public class WorkerRunCommandService {
                     || command.assignmentGeneration() != cancelCommand.assignmentGeneration()
                     || !Objects.equals(command.fencingToken(), cancelCommand.fencingToken())) {
                 throw new IllegalArgumentException("Cancel command does not match active attempt " + command.attemptId() + ".");
+            }
+        }
+    }
+
+    private record ExecutionFingerprint(
+            UUID jobId,
+            UUID workerId,
+            int assignmentGeneration,
+            String fencingToken
+    ) {
+        private static ExecutionFingerprint from(RunAttemptCommand command) {
+            return new ExecutionFingerprint(
+                    command.jobId(),
+                    command.workerId(),
+                    command.assignmentGeneration(),
+                    command.fencingToken()
+            );
+        }
+
+        private void requireSameAssignment(RunAttemptCommand command) {
+            if (!Objects.equals(jobId, command.jobId())
+                    || !Objects.equals(workerId, command.workerId())
+                    || assignmentGeneration != command.assignmentGeneration()
+                    || !Objects.equals(fencingToken, command.fencingToken())) {
+                throw new IllegalArgumentException("Attempt " + command.attemptId() + " already completed with a different execution.");
             }
         }
     }

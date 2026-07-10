@@ -57,7 +57,7 @@ class JdbcAttemptLifecycleRepositoryTest {
         ArgumentCaptor<SqlParameterSource> updates = ArgumentCaptor.forClass(SqlParameterSource.class);
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(jdbcTemplate, times(3)).update(sql.capture(), updates.capture());
-        assertThat(sql.getAllValues().get(0)).contains("lease_expires_at = NULL");
+        assertThat(sql.getAllValues().get(0)).contains("lease_expires_at = :startedAt + (s.timeout_seconds * INTERVAL '1 second')");
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(0)).getValue("status")).isEqualTo("RUNNING");
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(1)).getValue("status")).isEqualTo("RUNNING");
     }
@@ -85,6 +85,33 @@ class JdbcAttemptLifecycleRepositoryTest {
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(0)).getValue("status")).isEqualTo("SUCCEEDED");
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(1)).getValue("status")).isEqualTo("SUCCEEDED");
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(2)).getValue("attemptId")).isEqualTo(ATTEMPT_ID);
+    }
+
+    @Test
+    void completedEventAfterCancelRequestStillMarksJobTerminal() throws Exception {
+        stubState(JobStatus.CANCEL_REQUESTED, AttemptStatus.RUNNING, WORKER_ID, 1, "fence-1");
+        when(jdbcTemplate.update(anyString(), any(SqlParameterSource.class))).thenReturn(1);
+
+        AttemptLifecycleResult result = repository.recordCompleted(completedEvent());
+
+        assertThat(result.status()).isEqualTo(AttemptLifecycleStatus.RECORDED);
+        ArgumentCaptor<SqlParameterSource> updates = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(jdbcTemplate, times(4)).update(anyString(), updates.capture());
+        assertThat(((MapSqlParameterSource) updates.getAllValues().get(1)).getValue("status")).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    void lostAttemptAfterCancelRequestAppliesFailureOutcome() throws Exception {
+        stubState(JobStatus.CANCEL_REQUESTED, AttemptStatus.RUNNING, WORKER_ID, 1, "fence-1", 0, 0);
+        when(jdbcTemplate.update(anyString(), any(SqlParameterSource.class))).thenReturn(1);
+
+        AttemptLifecycleResult result = repository.recordLost(ATTEMPT_ID, NOW, "Worker stopped responding.");
+
+        assertThat(result.status()).isEqualTo(AttemptLifecycleStatus.RECORDED);
+        ArgumentCaptor<SqlParameterSource> updates = ArgumentCaptor.forClass(SqlParameterSource.class);
+        verify(jdbcTemplate, times(6)).update(anyString(), updates.capture());
+        assertThat(((MapSqlParameterSource) updates.getAllValues().get(0)).getValue("status")).isEqualTo("LOST");
+        assertThat(((MapSqlParameterSource) updates.getAllValues().get(3)).getValue("status")).isEqualTo("DEAD_LETTER");
     }
 
     @Test

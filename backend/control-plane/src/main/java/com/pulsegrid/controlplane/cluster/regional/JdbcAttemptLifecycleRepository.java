@@ -310,7 +310,8 @@ public class JdbcAttemptLifecycleRepository implements AttemptLifecycleRepositor
     private boolean activeForTerminal(LifecycleState state) {
         boolean activeJob = state.jobStatus() == JobStatus.SCHEDULED
                 || state.jobStatus() == JobStatus.STARTING
-                || state.jobStatus() == JobStatus.RUNNING;
+                || state.jobStatus() == JobStatus.RUNNING
+                || state.jobStatus() == JobStatus.CANCEL_REQUESTED;
         boolean activeAttempt = state.attemptStatus() == AttemptStatus.ASSIGNED
                 || state.attemptStatus() == AttemptStatus.RUNNING
                 || state.attemptStatus() == AttemptStatus.STARTING;

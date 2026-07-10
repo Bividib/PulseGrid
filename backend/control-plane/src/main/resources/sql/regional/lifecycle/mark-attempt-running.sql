@@ -1,8 +1,11 @@
-UPDATE job_attempts
+UPDATE job_attempts a
 SET status = :status,
     container_id = :containerId,
     started_at = :startedAt,
-    lease_expires_at = NULL,
+    lease_expires_at = :startedAt + (s.timeout_seconds * INTERVAL '1 second'),
     updated_at = :updatedAt
-WHERE id = :attemptId
-  AND status = 'ASSIGNED'
+FROM jobs j
+JOIN job_submissions s ON s.id = j.submission_id
+WHERE a.id = :attemptId
+  AND a.job_id = j.id
+  AND a.status = 'ASSIGNED'
