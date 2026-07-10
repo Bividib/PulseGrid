@@ -3,9 +3,10 @@ package com.pulsegrid.worker.commands;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsegrid.common.events.EventEnvelope;
 import com.pulsegrid.common.messaging.MessageTypes;
+import com.pulsegrid.common.messaging.commands.CancelWorkerAttemptCommand;
 import com.pulsegrid.common.messaging.commands.RunAttemptCommand;
 import com.pulsegrid.worker.config.WorkerProperties;
-import com.pulsegrid.worker.docker.DockerJobRunner;
+import com.pulsegrid.worker.executor.WorkerRunCommandService;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -20,7 +21,7 @@ class WorkerCommandConsumerTest {
     private static final UUID WORKER_ID =
             UUID.fromString("20000000-0000-0000-0000-000000000001");
 
-    private final DockerJobRunner dockerJobRunner = mock(DockerJobRunner.class);
+    private final WorkerRunCommandService runCommandService = mock(WorkerRunCommandService.class);
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private final WorkerProperties workerProperties = new WorkerProperties(
             WORKER_ID,
@@ -34,7 +35,7 @@ class WorkerCommandConsumerTest {
             Map.of("tier", "small")
     );
     private final WorkerCommandConsumer consumer = new WorkerCommandConsumer(
-            dockerJobRunner,
+            runCommandService,
             objectMapper,
             workerProperties
     );
@@ -45,7 +46,7 @@ class WorkerCommandConsumerTest {
 
         consumer.handleRunCommand(json(MessageTypes.RUN_ATTEMPT, command));
 
-        verify(dockerJobRunner).start(command);
+        verify(runCommandService).accept(command);
     }
 
     @Test
@@ -54,8 +55,17 @@ class WorkerCommandConsumerTest {
 
         assertThatThrownBy(() -> consumer.handleRunCommand(message))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Expected message type");
-        verifyNoInteractions(dockerJobRunner);
+                .hasMessageContaining("Unsupported worker message type");
+        verifyNoInteractions(runCommandService);
+    }
+
+    @Test
+    void validCancelCommandReachesRunner() throws Exception {
+        CancelWorkerAttemptCommand command = cancelCommand(WORKER_ID, "worker-eu-a", "eu");
+
+        consumer.handleRunCommand(json(MessageTypes.CANCEL_WORKER_ATTEMPT, command));
+
+        verify(runCommandService).cancel(command);
     }
 
     @Test
@@ -67,7 +77,7 @@ class WorkerCommandConsumerTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("worker-eu-b")
                 .hasMessageContaining("worker-eu-a");
-        verifyNoInteractions(dockerJobRunner);
+        verifyNoInteractions(runCommandService);
     }
 
     @Test
@@ -78,23 +88,33 @@ class WorkerCommandConsumerTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("am/worker-eu-a")
                 .hasMessageContaining("eu/worker-eu-a");
-        verifyNoInteractions(dockerJobRunner);
+        verifyNoInteractions(runCommandService);
     }
 
     @Test
     void malformedJsonIsRejectedBeforeExecution() {
         assertThatThrownBy(() -> consumer.handleRunCommand("{not-json"))
                 .isInstanceOf(Exception.class);
-        verifyNoInteractions(dockerJobRunner);
+        verifyNoInteractions(runCommandService);
     }
 
-    private String json(String messageType, RunAttemptCommand command) throws Exception {
-        EventEnvelope<RunAttemptCommand> envelope = EventEnvelope.of(
+    private String json(String messageType, Object command) throws Exception {
+        EventEnvelope<Object> envelope = EventEnvelope.of(
                 messageType,
-                command.jobId(),
+                correlationId(command),
                 command
         );
         return objectMapper.writeValueAsString(envelope);
+    }
+
+    private UUID correlationId(Object command) {
+        if (command instanceof RunAttemptCommand runCommand) {
+            return runCommand.jobId();
+        }
+        if (command instanceof CancelWorkerAttemptCommand cancelCommand) {
+            return cancelCommand.jobId();
+        }
+        return UUID.randomUUID();
     }
 
     private RunAttemptCommand command(UUID workerId, String workerName, String region) {
@@ -114,6 +134,21 @@ class WorkerCommandConsumerTest {
                 512,
                 null,
                 60
+        );
+    }
+
+    private CancelWorkerAttemptCommand cancelCommand(UUID workerId, String workerName, String region) {
+        return new CancelWorkerAttemptCommand(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                1,
+                workerId,
+                workerName,
+                region,
+                1,
+                "fence-1",
+                "user requested cancellation",
+                java.time.Instant.parse("2026-06-20T12:00:00Z")
         );
     }
 }

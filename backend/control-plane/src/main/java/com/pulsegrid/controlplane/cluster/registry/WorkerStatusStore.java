@@ -22,16 +22,17 @@ public class WorkerStatusStore implements WorkerStatusWriter {
     }
 
     @Override
-    public void persistTransition(WorkerSnapshot snapshot) {
+    public void persistHeartbeat(WorkerSnapshot snapshot, boolean statusChanged) {
         Timestamp receivedAt = Timestamp.from(snapshot.receivedAt());
-        Instant transitionAt = clock.instant();
+        Instant updatedAt = clock.instant();
         jdbcTemplate.update(
                 sqlLoader.load("workers/persist-status-transition.sql"),
                 new MapSqlParameterSource()
                         .addValue("status", snapshot.status().name())
                         .addValue("lastSeenAt", receivedAt)
-                        .addValue("lastStatusChangeAt", Timestamp.from(transitionAt))
-                        .addValue("updatedAt", Timestamp.from(transitionAt))
+                        .addValue("statusChanged", statusChanged)
+                        .addValue("lastStatusChangeAt", Timestamp.from(updatedAt))
+                        .addValue("updatedAt", Timestamp.from(updatedAt))
                         .addValue("workerId", snapshot.workerId())
         );
     }

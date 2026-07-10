@@ -14,6 +14,8 @@ import java.util.Map;
 public class JsonbMapper {
     private static final TypeReference<Map<String, String>> STRING_MAP = new TypeReference<>() {
     };
+    private static final TypeReference<Map<String, Object>> OBJECT_MAP = new TypeReference<>() {
+    };
 
     private final ObjectMapper objectMapper;
 
@@ -51,6 +53,17 @@ public class JsonbMapper {
             return objectMapper.readTree(json);
         } catch (JsonProcessingException ex) {
             throw new IllegalArgumentException("Failed to read JSONB value", ex);
+        }
+    }
+
+    public Map<String, Object> readMap(String json) {
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return objectMapper.readValue(json, OBJECT_MAP);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalArgumentException("Failed to read JSONB object map", ex);
         }
     }
 }

@@ -19,8 +19,65 @@ const jobs = [
   }
 ];
 
+const clusters = [
+  {
+    clusterId: "cluster-eu",
+    name: "Europe Local Cluster",
+    region: "eu",
+    status: "HEALTHY",
+    totalCpu: 6,
+    totalMemoryMb: 6144,
+    lastCapacityReportAt: "2026-06-18T12:00:00Z"
+  }
+];
+
+const workers = [
+  {
+    workerId: "worker-eu-a",
+    clusterId: "cluster-eu",
+    workerName: "worker-eu-a",
+    region: "eu",
+    heartbeatSequence: 4,
+    status: "HEALTHY",
+    stale: false,
+    totalCpu: 2,
+    totalMemoryMb: 2048,
+    availableCpu: 1,
+    availableMemoryMb: 1024,
+    tags: {},
+    receivedAt: "2026-06-18T12:00:05Z"
+  }
+];
+
 test.beforeEach(async ({ page }) => {
   await page.routeWebSocket("**/ws", (socket) => socket.close());
+  await page.route("**/api/jobs/*/attempts/*/logs/*", (route) => route.fulfill({
+    contentType: "application/json",
+    json: { available: false, lines: [] }
+  }));
+  await page.route("**/api/jobs/*/attempts", (route) => route.fulfill({ contentType: "application/json", json: [] }));
+  await page.route("**/api/jobs/*/events", (route) => route.fulfill({ contentType: "application/json", json: [] }));
+  await page.route("**/api/jobs/*", (route) => route.fulfill({
+    contentType: "application/json",
+    json: {
+      id: "job-demo",
+      name: "Priority research run",
+      image: "python:3.11",
+      command: "python monte_carlo.py",
+      preferredRegion: "eu",
+      regionMode: "PREFER",
+      requestedCpu: 1,
+      requestedMemoryMb: 256,
+      priority: 0,
+      timeoutSeconds: 60,
+      maxRetries: 1,
+      retryCount: 0,
+      status: "QUEUED",
+      queuedAt: "2026-06-18T12:00:00Z"
+    }
+  }));
+  await page.route("**/api/clusters", (route) => route.fulfill({ contentType: "application/json", json: clusters }));
+  await page.route("**/api/workers", (route) => route.fulfill({ contentType: "application/json", json: workers }));
   await page.route("**/api/jobs", async (route) => {
     if (route.request().method() === "GET") {
       await route.fulfill({ contentType: "application/json", json: jobs });
@@ -87,5 +144,9 @@ test("submits a job from the create workflow", async ({ page }) => {
   await page.getByRole("button", { name: /Submit Job/ }).click();
 
   const request = await submission;
-  expect(request.postDataJSON()).toMatchObject({ name: "Example sleep job" });
+  expect(request.postDataJSON()).toMatchObject({
+    name: "Priority research run",
+    preferredRegion: "eu",
+    regionMode: "PREFER",
+  });
 });

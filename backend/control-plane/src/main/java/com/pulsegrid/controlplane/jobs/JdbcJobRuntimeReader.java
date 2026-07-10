@@ -1,0 +1,173 @@
+package com.pulsegrid.controlplane.jobs;
+
+import com.pulsegrid.controlplane.persistence.JsonbMapper;
+import com.pulsegrid.controlplane.persistence.SqlLoader;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.UUID;
+import java.util.stream.Stream;
+
+@Repository
+public class JdbcJobRuntimeReader implements JobRuntimeReader {
+    private static final int DEFAULT_LOG_LINES = 80;
+    private static final int MAX_LOG_LINES = 500;
+
+    private final NamedParameterJdbcTemplate jdbcTemplate;
+    private final JsonbMapper jsonbMapper;
+    private final SqlLoader sqlLoader;
+    private final Path artifactRoot;
+
+    public JdbcJobRuntimeReader(
+            NamedParameterJdbcTemplate jdbcTemplate,
+            JsonbMapper jsonbMapper,
+            SqlLoader sqlLoader,
+            @Value("${pulsegrid.artifacts.root:./.pulsegrid/artifacts}") String artifactRoot
+    ) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.jsonbMapper = jsonbMapper;
+        this.sqlLoader = sqlLoader;
+        this.artifactRoot = Path.of(artifactRoot).toAbsolutePath().normalize();
+    }
+
+    @Override
+    public List<JobAttemptView> listAttempts(UUID jobId) {
+        return jdbcTemplate.query(
+                sqlLoader.load("jobs/list-attempts.sql"),
+                new MapSqlParameterSource("jobId", jobId),
+                (resultSet, rowNumber) -> attempt(resultSet)
+        );
+    }
+
+    @Override
+    public List<JobEventView> listEvents(UUID jobId) {
+        return jdbcTemplate.query(
+                sqlLoader.load("jobs/list-events.sql"),
+                new MapSqlParameterSource("jobId", jobId),
+                (resultSet, rowNumber) -> event(resultSet)
+        );
+    }
+
+    @Override
+    public JobLogTail tailLog(UUID jobId, UUID attemptId, String stream, int maxLines) {
+        String normalizedStream = normalizeStream(stream);
+        int boundedMaxLines = boundMaxLines(maxLines);
+        Path path = loadLogPath(jobId, attemptId, normalizedStream);
+        if (path == null || Files.notExists(path)) {
+            return new JobLogTail(jobId, attemptId, normalizedStream, false, boundedMaxLines, List.of());
+        }
+        ensureInsideArtifactRoot(path);
+        return new JobLogTail(jobId, attemptId, normalizedStream, true, boundedMaxLines, tail(path, boundedMaxLines));
+    }
+
+    private JobAttemptView attempt(ResultSet resultSet) throws SQLException {
+        return new JobAttemptView(
+                resultSet.getObject("attempt_id", UUID.class),
+                resultSet.getObject("job_id", UUID.class),
+                resultSet.getInt("attempt_number"),
+                resultSet.getString("status"),
+                resultSet.getObject("cluster_id", UUID.class),
+                resultSet.getString("cluster_name"),
+                resultSet.getString("region"),
+                resultSet.getObject("worker_id", UUID.class),
+                resultSet.getString("worker_name"),
+                instant(resultSet.getTimestamp("lease_expires_at")),
+                instant(resultSet.getTimestamp("started_at")),
+                instant(resultSet.getTimestamp("finished_at")),
+                resultSet.getObject("exit_code", Integer.class),
+                resultSet.getString("failure_reason"),
+                resultSet.getString("stdout_path") != null,
+                resultSet.getString("stderr_path") != null,
+                resultSet.getString("artifact_dir") != null
+        );
+    }
+
+    private JobEventView event(ResultSet resultSet) throws SQLException {
+        return new JobEventView(
+                resultSet.getObject("event_id", UUID.class),
+                resultSet.getObject("job_id", UUID.class),
+                resultSet.getObject("attempt_id", UUID.class),
+                resultSet.getString("event_type"),
+                sanitizePayload(jsonbMapper.readMap(resultSet.getString("payload"))),
+                instant(resultSet.getTimestamp("created_at"))
+        );
+    }
+
+    private Path loadLogPath(UUID jobId, UUID attemptId, String stream) {
+        List<String> paths = jdbcTemplate.query(
+                sqlLoader.load("jobs/get-attempt-log-path.sql"),
+                new MapSqlParameterSource()
+                        .addValue("jobId", jobId)
+                        .addValue("attemptId", attemptId)
+                        .addValue("stream", stream),
+                (resultSet, rowNumber) -> resultSet.getString("log_path")
+        );
+        if (paths.isEmpty()) {
+            throw new NoSuchElementException("Attempt " + attemptId + " was not found for job " + jobId + ".");
+        }
+        String path = paths.get(0);
+        return path == null || path.isBlank() ? null : Path.of(path).toAbsolutePath().normalize();
+    }
+
+    private List<String> tail(Path path, int maxLines) {
+        ArrayDeque<String> lines = new ArrayDeque<>(maxLines);
+        try (Stream<String> stream = Files.lines(path)) {
+            stream.forEach(line -> {
+                if (lines.size() == maxLines) {
+                    lines.removeFirst();
+                }
+                lines.addLast(line);
+            });
+            return new ArrayList<>(lines);
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed to read log file " + path + ".", ex);
+        }
+    }
+
+    private void ensureInsideArtifactRoot(Path path) {
+        if (!path.startsWith(artifactRoot)) {
+            throw new IllegalStateException("Stored artifact path is outside configured artifact root.");
+        }
+    }
+
+    private String normalizeStream(String stream) {
+        if ("stdout".equals(stream) || "stderr".equals(stream)) {
+            return stream;
+        }
+        throw new IllegalArgumentException("Log stream must be stdout or stderr.");
+    }
+
+    private int boundMaxLines(int maxLines) {
+        if (maxLines < 1) {
+            return DEFAULT_LOG_LINES;
+        }
+        return Math.min(maxLines, MAX_LOG_LINES);
+    }
+
+    private Map<String, Object> sanitizePayload(Map<String, Object> payload) {
+        Map<String, Object> sanitized = new LinkedHashMap<>(payload == null ? Map.of() : payload);
+        sanitized.remove("fencingToken");
+        sanitized.remove("assignmentGeneration");
+        return sanitized;
+    }
+
+    private Instant instant(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toInstant();
+    }
+}

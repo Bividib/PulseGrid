@@ -1,9 +1,11 @@
 package com.pulsegrid.controlplane.cluster.regional.messaging;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pulsegrid.common.events.AttemptCompletedEvent;
 import com.pulsegrid.common.events.EventEnvelope;
 import com.pulsegrid.common.messaging.MessageTypes;
 import com.pulsegrid.common.messaging.commands.PlaceAttemptCommand;
+import com.pulsegrid.controlplane.cluster.regional.AttemptLifecycleResult;
 import com.pulsegrid.controlplane.cluster.regional.RegionalClusterManager;
 import com.pulsegrid.controlplane.cluster.regional.RegionalPlacementResult;
 import com.pulsegrid.controlplane.cluster.regional.RegionalPlacementStatus;
@@ -14,9 +16,9 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ClusterPlacementCommandConsumerTest {
@@ -30,7 +32,7 @@ class ClusterPlacementCommandConsumerTest {
     private final ClusterPlacementCommandConsumer consumer = new ClusterPlacementCommandConsumer(objectMapper, manager);
 
     @Test
-    void doesNotAcknowledgeTransientSkippedPlacement() throws Exception {
+    void acknowledgesSkippedPlacementAfterDurableStateTransition() throws Exception {
         when(manager.handlePlaceAttempt(any())).thenReturn(RegionalPlacementResult.skipped(
                 RegionalPlacementStatus.NO_ELIGIBLE_WORKER,
                 JOB_ID,
@@ -39,9 +41,7 @@ class ClusterPlacementCommandConsumerTest {
                 "No worker available."
         ));
 
-        assertThatThrownBy(() -> consumer.consume(message()))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("was not assigned");
+        assertThatCode(() -> consumer.consume(message())).doesNotThrowAnyException();
     }
 
     @Test
@@ -57,15 +57,48 @@ class ClusterPlacementCommandConsumerTest {
         assertThatCode(() -> consumer.consume(message())).doesNotThrowAnyException();
     }
 
+    @Test
+    void dispatchesAttemptCompletedLifecycleEvent() throws Exception {
+        AttemptCompletedEvent event = completedEvent();
+        when(manager.handleAttemptCompleted(event))
+                .thenReturn(AttemptLifecycleResult.recorded(JOB_ID, ATTEMPT_ID, "done"));
+
+        consumer.consume(envelope(MessageTypes.ATTEMPT_COMPLETED, event));
+
+        verify(manager).handleAttemptCompleted(event);
+    }
+
     private String message() throws Exception {
+        return envelope(MessageTypes.PLACE_ATTEMPT, command());
+    }
+
+    private String envelope(String type, Object payload) throws Exception {
         return objectMapper.writeValueAsString(new EventEnvelope<>(
                 EVENT_ID,
-                MessageTypes.PLACE_ATTEMPT,
+                type,
                 "v1",
                 JOB_ID,
                 Instant.parse("2026-06-20T12:00:00Z"),
-                command()
+                payload
         ));
+    }
+
+    private AttemptCompletedEvent completedEvent() {
+        return new AttemptCompletedEvent(
+                JOB_ID,
+                ATTEMPT_ID,
+                1,
+                WORKER_ID,
+                "worker-eu-a",
+                "eu",
+                1,
+                "fence-1",
+                0,
+                "stdout.log",
+                "stderr.log",
+                "artifact-dir",
+                Instant.parse("2026-06-20T12:00:10Z")
+        );
     }
 
     private PlaceAttemptCommand command() {

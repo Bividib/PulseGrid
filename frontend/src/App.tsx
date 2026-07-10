@@ -42,10 +42,28 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { FormEvent, Fragment, ReactNode, useEffect, useMemo, useState } from "react";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { ChangeEvent, FormEvent, Fragment, ReactNode, useEffect, useMemo, useState } from "react";
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import "./App.css";
 import { AuthPage, LandingPage, publicRouteFromHash } from "./PublicPages";
+import {
+  ApiCluster,
+  ApiError,
+  ApiJobAttempt,
+  ApiJobDetail,
+  ApiJobEvent,
+  ApiJobSummary,
+  ApiWorker,
+  cancelJob,
+  getJob,
+  listClusters,
+  listJobAttempts,
+  listJobEvents,
+  listJobs,
+  listWorkers,
+  submitJob,
+  tailAttemptLog,
+} from "./api";
 
 const queryClient = new QueryClient();
 
@@ -59,7 +77,7 @@ type View =
   | "history"
   | "settings";
 
-type JobStatus = "Running" | "Queued" | "Succeeded" | "Failed" | "Cancelled";
+type JobStatus = string;
 
 type Job = {
   id: string;
@@ -85,6 +103,20 @@ type Worker = {
   heartbeat: string;
 };
 
+type Cluster = {
+  id: string;
+  name: string;
+  region: string;
+  status: string;
+  workers: number;
+  cpu: string;
+  cpuFree: number;
+  memory: string;
+  memoryFree: number;
+  jobs: number;
+  report: string;
+};
+
 const demoJobs: Job[] = [
   { id: "job_8f3a1c2d", name: "Example sleep job", image: "python:3.10-slim", command: "python sleep.py --duration 60", status: "Running", region: "eu-west-1", priority: 0, created: "May 22, 2025 10:24:31 AM", duration: "1m 12s", type: "terminal" },
   { id: "job_7b9e2f11", name: "Data aggregation", image: "python:3.11", command: "python aggregate.py", status: "Queued", region: "us-east-1", priority: 1, created: "May 22, 2025 10:24:33 AM", duration: "—", type: "box" },
@@ -96,7 +128,7 @@ const demoJobs: Job[] = [
   { id: "job_5d6f8e99", name: "Sync metadata", image: "python:3.11", command: "python sync.py", status: "Running", region: "eu-central-1", priority: 0, created: "May 22, 2025 09:40:01 AM", duration: "6m 11s", type: "activity" },
 ];
 
-const workers: Worker[] = [
+const demoWorkers: Worker[] = [
   { id: "wrk_a1b2c3d4", name: "worker-07", cluster: "eu-central-1", status: "Healthy", cpu: 62, memory: 58, runningJobs: 2, heartbeat: "12s ago" },
   { id: "wrk_b2c3d4e5", name: "worker-02", cluster: "us-east-1", status: "Healthy", cpu: 48, memory: 45, runningJobs: 1, heartbeat: "15s ago" },
   { id: "wrk_c3d4e5f6", name: "worker-03", cluster: "eu-west-1", status: "Degraded", cpu: 76, memory: 71, runningJobs: 3, heartbeat: "24s ago" },
@@ -107,44 +139,150 @@ const workers: Worker[] = [
   { id: "wrk_h8i9j0k1", name: "worker-01", cluster: "us-east-1", status: "Healthy", cpu: 22, memory: 27, runningJobs: 0, heartbeat: "4m 31s ago" },
 ];
 
-const clusters = [
-  { name: "eu-west-1", region: "🇪🇺 Europe (Frankfurt)", status: "Healthy", workers: 32, cpu: "216 vCPU", cpuFree: 72, memory: "512 GiB", memoryFree: 68, jobs: 18, report: "May 22, 2025 10:24:31 AM" },
-  { name: "eu-central-1", region: "🇪🇺 Europe (Frankfurt)", status: "Degraded", workers: 24, cpu: "128 vCPU", cpuFree: 38, memory: "256 GiB", memoryFree: 41, jobs: 9, report: "May 22, 2025 10:05:20 AM" },
-  { name: "us-east-1", region: "🇺🇸 US East (N. Virginia)", status: "Healthy", workers: 48, cpu: "384 vCPU", cpuFree: 65, memory: "768 GiB", memoryFree: 61, jobs: 21, report: "May 22, 2025 10:24:30 AM" },
-  { name: "ap-southeast-1", region: "🇸🇬 Asia Pacific (Singapore)", status: "Offline", workers: 0, cpu: "0 vCPU", cpuFree: 0, memory: "0 GiB", memoryFree: 0, jobs: 0, report: "May 22, 2025 09:51:09 AM" },
-] as const;
+const demoClusters: Cluster[] = [
+  { id: "demo-eu-west", name: "eu-west-1", region: "eu", status: "Healthy", workers: 32, cpu: "216 vCPU", cpuFree: 72, memory: "512 GiB", memoryFree: 68, jobs: 18, report: "May 22, 2025 10:24:31 AM" },
+  { id: "demo-eu-central", name: "eu-central-1", region: "eu", status: "Degraded", workers: 24, cpu: "128 vCPU", cpuFree: 38, memory: "256 GiB", memoryFree: 41, jobs: 9, report: "May 22, 2025 10:05:20 AM" },
+  { id: "demo-us-east", name: "us-east-1", region: "am", status: "Healthy", workers: 48, cpu: "384 vCPU", cpuFree: 65, memory: "768 GiB", memoryFree: 61, jobs: 21, report: "May 22, 2025 10:24:30 AM" },
+  { id: "demo-ap-southeast", name: "ap-southeast-1", region: "ap", status: "Offline", workers: 0, cpu: "0 vCPU", cpuFree: 0, memory: "0 GiB", memoryFree: 0, jobs: 0, report: "May 22, 2025 09:51:09 AM" },
+];
 
 const viewFromHash = (): View => {
-  const value = window.location.hash.replace("#/", "") as View;
+  const path = window.location.hash.replace("#/", "");
+  const value = path.startsWith("jobs/") ? "job-detail" : path.startsWith("clusters/") ? "cluster-detail" : path as View;
   return ["jobs", "job-detail", "create", "clusters", "cluster-detail", "workers", "history", "settings"].includes(value)
     ? value
     : "jobs";
 };
 
-function navigate(view: View) {
+const selectedJobIdFromHash = () => {
+  const match = window.location.hash.match(/^#\/jobs\/([^/]+)$/);
+  return match?.[1] ?? null;
+};
+
+const selectedClusterIdFromHash = () => {
+  const match = window.location.hash.match(/^#\/clusters\/([^/]+)$/);
+  return match?.[1] ?? null;
+};
+
+function navigate(view: View, id?: string) {
+  if (view === "job-detail" && id) {
+    window.location.hash = `/jobs/${id}`;
+    return;
+  }
+  if (view === "cluster-detail" && id) {
+    window.location.hash = `/clusters/${id}`;
+    return;
+  }
   window.location.hash = `/${view}`;
 }
 
 function fetchJobs(): Promise<Job[]> {
-  return fetch("/api/jobs")
-    .then(async (response) => {
-      if (!response.ok) return demoJobs;
-      const rows = await response.json();
-      if (!Array.isArray(rows) || rows.length === 0) return demoJobs;
-      return rows.map((row: Record<string, unknown>, index: number) => ({
-        ...demoJobs[index % demoJobs.length],
-        id: String(row.id ?? demoJobs[index % demoJobs.length].id),
-        name: String(row.name ?? demoJobs[index % demoJobs.length].name),
-        image: String(row.image ?? demoJobs[index % demoJobs.length].image),
-        command: String(row.command ?? demoJobs[index % demoJobs.length].command),
-        status: titleCaseStatus(String(row.status ?? "QUEUED")) as JobStatus,
-      }));
-    })
-    .catch(() => demoJobs);
+  return listJobs()
+    .then((rows) => rows.map(mapJobSummary));
+}
+
+function fetchClusters(): Promise<Cluster[]> {
+  return Promise.all([listClusters(), listWorkers(), listJobs()])
+    .then(([clusterRows, workerRows, jobRows]) => clusterRows.map((cluster) => mapCluster(cluster, workerRows, jobRows)));
+}
+
+function fetchWorkers(): Promise<Worker[]> {
+  return Promise.all([listWorkers(), listJobAttemptsForWorkerCounts()])
+    .then(([rows, runningCounts]) => rows.map((worker) => mapWorker(worker, runningCounts.get(worker.workerId) ?? 0)));
+}
+
+async function listJobAttemptsForWorkerCounts() {
+  const jobs = await listJobs();
+  const attempts = await Promise.all(jobs.map((job) => listJobAttempts(job.id).catch(() => [])));
+  const counts = new Map<string, number>();
+  attempts.flat().forEach((attempt) => {
+    if (attempt.workerId && ["ASSIGNED", "STARTING", "RUNNING"].includes(attempt.status)) {
+      counts.set(attempt.workerId, (counts.get(attempt.workerId) ?? 0) + 1);
+    }
+  });
+  return counts;
 }
 
 function titleCaseStatus(status: string) {
-  return status.toLowerCase().replace(/(^|_)(\w)/g, (_, __, letter) => letter.toUpperCase());
+  return status.toLowerCase().replace(/(^|_)(\w)/g, (_, __, letter) => letter.toUpperCase()).replace("Dead Letter", "Dead Letter");
+}
+
+function mapJobSummary(row: ApiJobSummary, index: number): Job {
+  const fallback = demoJobs[index % demoJobs.length];
+  return {
+    ...fallback,
+    id: row.id,
+    name: row.name,
+    image: row.image,
+    command: row.command,
+    status: titleCaseStatus(row.status),
+    region: row.preferredRegion || row.regionMode || "any",
+    priority: row.priority ?? 0,
+    created: formatDate(row.queuedAt ?? row.queued_at),
+    duration: durationLabel(row.startedAt ?? row.started_at, row.finishedAt ?? row.finished_at, row.status),
+  };
+}
+
+function mapWorker(row: ApiWorker, runningJobs: number): Worker {
+  return {
+    id: row.workerId,
+    name: row.workerName,
+    cluster: row.region,
+    status: row.stale || row.status === "OFFLINE" ? "Offline" : row.status === "DEGRADED" ? "Degraded" : "Healthy",
+    cpu: utilization(row.totalCpu, row.availableCpu),
+    memory: utilization(row.totalMemoryMb, row.availableMemoryMb),
+    runningJobs,
+    heartbeat: relativeTime(row.receivedAt ?? row.observedAt),
+  };
+}
+
+function mapCluster(cluster: ApiCluster, workerRows: ApiWorker[], jobRows: ApiJobSummary[]): Cluster {
+  const clusterWorkers = workerRows.filter((worker) => worker.clusterId === cluster.clusterId);
+  const activeJobs = jobRows.filter((job) => (job.preferredRegion || "") === cluster.region && ["ROUTED", "SCHEDULED", "STARTING", "RUNNING"].includes(job.status)).length;
+  const totalCpu = cluster.totalCpu ?? clusterWorkers.reduce((sum, worker) => sum + worker.totalCpu, 0);
+  const freeCpu = clusterWorkers.reduce((sum, worker) => sum + worker.availableCpu, 0);
+  const totalMemory = cluster.totalMemoryMb ?? clusterWorkers.reduce((sum, worker) => sum + worker.totalMemoryMb, 0);
+  const freeMemory = clusterWorkers.reduce((sum, worker) => sum + worker.availableMemoryMb, 0);
+  return {
+    id: cluster.clusterId,
+    name: cluster.name,
+    region: cluster.region,
+    status: titleCaseStatus(cluster.status),
+    workers: clusterWorkers.length,
+    cpu: `${totalCpu} vCPU`,
+    cpuFree: totalCpu > 0 ? Math.round((freeCpu / totalCpu) * 100) : 0,
+    memory: `${Math.round(totalMemory / 1024)} GiB`,
+    memoryFree: totalMemory > 0 ? Math.round((freeMemory / totalMemory) * 100) : 0,
+    jobs: activeJobs,
+    report: formatDate(cluster.lastCapacityReportAt),
+  };
+}
+
+function utilization(total: number, available: number) {
+  if (total <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round(((total - available) / total) * 100)));
+}
+
+function formatDate(value?: string | null) {
+  if (!value) return "-";
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value));
+}
+
+function relativeTime(value?: string | null) {
+  if (!value) return "not seen";
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes}m ago` : `${Math.round(minutes / 60)}h ago`;
+}
+
+function durationLabel(start?: string | null, end?: string | null, status?: string) {
+  if (!start) return status === "QUEUED" || status === "CREATED" ? "Pending" : "-";
+  const stop = end ? new Date(end).getTime() : Date.now();
+  const seconds = Math.max(0, Math.round((stop - new Date(start).getTime()) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
 }
 
 function StatusBadge({ status }: { status: string }) {
@@ -333,7 +471,7 @@ function JobsPage({ jobs }: { jobs: Job[] }) {
             <span><EmptyCheckbox /></span><span>Name</span><span>Status</span><span>Region</span><span>Priority</span><span>Created ↓</span><span>Duration</span><span />
           </div>
           {jobs.map((job, index) => (
-            <button className={`table-row${index === 0 ? " selected" : ""}`} key={job.id} onClick={() => navigate("job-detail")}>
+            <button className={`table-row${index === 0 ? " selected" : ""}`} key={job.id} onClick={() => navigate("job-detail", job.id)}>
               <span><EmptyCheckbox /></span>
               <span className="name-cell"><JobTypeIcon type={job.type} /><span><strong>{job.name}</strong><small>{job.id}</small></span></span>
               <span><StatusBadge status={job.status} /></span>
@@ -345,34 +483,60 @@ function JobsPage({ jobs }: { jobs: Job[] }) {
             </button>
           ))}
         </div>
-        <TableFooter text={`Showing 1 to ${jobs.length} of 42 jobs`} />
+        <TableFooter text={jobs.length ? `Showing 1 to ${jobs.length} of ${jobs.length} jobs` : "No jobs yet"} />
       </section>
     </>
   );
 }
 
-function JobDetailPage() {
-  const steps = [
-    ["Queued", "May 22, 10:24:31 AM", "done"],
-    ["Scheduled", "May 22, 10:24:32 AM", "done"],
-    ["Running", "May 22, 10:24:33 AM", "current"],
-    ["Succeeded", "—", "future"],
-  ];
+function JobRuntimeDetailPage({ jobId }: { jobId: string | null }) {
+  const queryClient = useQueryClient();
+  const { data: job } = useQuery({ queryKey: ["job", jobId], queryFn: () => getJob(jobId as string), enabled: Boolean(jobId) });
+  const { data: attempts = [] } = useQuery({ queryKey: ["job-attempts", jobId], queryFn: () => listJobAttempts(jobId as string), enabled: Boolean(jobId) });
+  const { data: events = [] } = useQuery({ queryKey: ["job-events", jobId], queryFn: () => listJobEvents(jobId as string), enabled: Boolean(jobId) });
+  const latestAttempt = attempts.at(-1);
+  const { data: stdout } = useQuery({
+    queryKey: ["job-log", jobId, latestAttempt?.attemptId, "stdout"],
+    queryFn: () => tailAttemptLog(jobId as string, latestAttempt?.attemptId as string, "stdout", 80),
+    enabled: Boolean(jobId && latestAttempt?.attemptId && latestAttempt.stdoutLog),
+  });
+  const cancelMutation = useMutation({
+    mutationFn: () => cancelJob(jobId as string),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["jobs"] });
+      queryClient.invalidateQueries({ queryKey: ["job", jobId] });
+      queryClient.invalidateQueries({ queryKey: ["job-attempts", jobId] });
+      queryClient.invalidateQueries({ queryKey: ["job-events", jobId] });
+    },
+  });
+  const terminal = job ? ["SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED", "DEAD_LETTER"].includes(job.status) : true;
+  const steps = timelineSteps(job, events);
+
+  if (!jobId) {
+    return (
+      <>
+        <button className="back-link" onClick={() => navigate("jobs")}><ArrowLeft size={16} />Back to Jobs</button>
+        <section className="panel"><h2>No job selected</h2><p>Choose a job from the jobs table to inspect its runtime state.</p></section>
+      </>
+    );
+  }
+
   return (
     <>
       <button className="back-link" onClick={() => navigate("jobs")}><ArrowLeft size={16} />Back to Jobs</button>
       <div className="detail-header">
         <div>
-          <div className="title-line"><h1>Example sleep job</h1><StatusBadge status="Running" /></div>
-          <p>Job ID: <b>job_8f3a1c2d</b> <Copy size={14} /> <i /> Region: <Region name="eu-west-1" /> <i /> Priority: 0 <i /> Created: May 22, 2025 10:24:31 AM</p>
+          <div className="title-line"><h1>{job?.name ?? "Loading job..."}</h1>{job && <StatusBadge status={titleCaseStatus(job.status)} />}</div>
+          <p>Job ID: <b>{jobId}</b> <Copy size={14} /> <i /> Region: <Region name={job?.preferredRegion || "any"} /> <i /> Priority: {job?.priority ?? "-"} <i /> Created: {formatDate(job?.queuedAt)}</p>
         </div>
         <div className="page-actions">
-          <button className="danger-button"><CircleStop size={17} />Cancel Job</button>
-          <button className="secondary-button"><Copy size={17} />Clone</button>
-          <button className="secondary-button"><FileText size={17} />Open Logs</button>
+          <button className="danger-button" disabled={terminal || cancelMutation.isPending} onClick={() => cancelMutation.mutate()}><CircleStop size={17} />Cancel Job</button>
+          <button className="secondary-button" onClick={() => navigate("create")}><Copy size={17} />Clone</button>
+          <button className="secondary-button" onClick={() => document.getElementById("job-logs")?.scrollIntoView({ behavior: "smooth" })}><FileText size={17} />Open Logs</button>
           <IconButton label="More actions"><Ellipsis size={19} /></IconButton>
         </div>
       </div>
+      {cancelMutation.error && <div className="inline-error">{errorMessage(cancelMutation.error)}</div>}
       <div className="tabs">
         {["Overview", "Configuration", "Resources", "Attempts", "Metrics", "Logs", "Events"].map((tab, index) => <button className={index === 0 ? "active" : ""} key={tab}>{tab}</button>)}
       </div>
@@ -380,7 +544,7 @@ function JobDetailPage() {
         <h2>Execution timeline</h2>
         <div className="timeline">
           {steps.map(([label, time, state], index) => (
-            <div className={`timeline-step ${state}`} key={label}>
+            <div className={`timeline-step ${state}`} key={`${label}-${time}`}>
               <span>{state === "done" ? <Check size={17} /> : state === "current" ? <i /> : null}</span>
               {index < steps.length - 1 && <b />}
               <strong>{label}</strong><small>{time}</small>
@@ -392,62 +556,145 @@ function JobDetailPage() {
         <section className="panel">
           <h2>Summary</h2>
           <div className="definition-grid">
-            <span>Image</span><b>python:3.10-slim</b><span>Command</span><b>python sleep.py --duration 60</b>
-            <span>Region</span><b><Region name="eu-west-1" /></b><span>Priority</span><b>0</b>
-            <span>Start time</span><b>May 22, 2025 10:24:33 AM</b><span>Duration</span><b>1m 12s</b>
-            <span>Worker</span><b>worker-eu-west-1-7f8d9c</b><span>Labels</span><b><em>example</em> <button>+ Add</button></b>
+            <span>Image</span><b>{job?.image ?? "-"}</b><span>Command</span><b>{job?.command ?? "-"}</b>
+            <span>Region</span><b><Region name={job?.preferredRegion || "any"} /></b><span>Priority</span><b>{job?.priority ?? "-"}</b>
+            <span>Start time</span><b>{formatDate(job?.startedAt)}</b><span>Duration</span><b>{durationLabel(job?.startedAt, job?.finishedAt, job?.status)}</b>
+            <span>Worker</span><b>{latestAttempt?.workerName ?? "Unassigned"}</b><span>Retries</span><b>{job?.retryCount ?? 0} / {job?.maxRetries ?? 0}</b>
           </div>
         </section>
         <section className="panel">
-          <div className="panel-title"><h2>Attempts</h2><span>2 total</span></div>
+          <div className="panel-title"><h2>Attempts</h2><span>{attempts.length} total</span></div>
           <div className="mini-table">
             <span>Attempt</span><span>Status</span><span>Started</span><span>Duration</span>
-            <b>2</b><StatusBadge status="Running" /><span>May 22, 2025 10:24:33 AM</span><span>1m 12s</span>
-            <b>1</b><StatusBadge status="Succeeded" /><span>May 22, 2025 10:05:20 AM</span><span>2m 31s</span>
+            {attempts.length ? attempts.map((attempt) => (
+              <Fragment key={attempt.attemptId}>
+                <b>{attempt.attemptNumber}</b><StatusBadge status={titleCaseStatus(attempt.status)} /><span>{formatDate(attempt.startedAt)}</span><span>{durationLabel(attempt.startedAt, attempt.finishedAt, attempt.status)}</span>
+              </Fragment>
+            )) : <><b>-</b><span>No attempts yet</span><span>-</span><span>-</span></>}
           </div>
           <h3 className="related-title">Related</h3>
-          <div className="related-row"><span>Cluster</span><Region name="eu-west-1" /><span>Queue</span><b>default</b></div>
+          <div className="related-row"><span>Cluster</span><Region name={latestAttempt?.region || job?.preferredRegion || "any"} /><span>Mode</span><b>{job?.regionMode ?? "ANY"}</b></div>
         </section>
       </div>
-      <section className="panel log-panel">
-        <div className="panel-title"><h2>Log preview</h2><span>Showing last 50 lines <button className="secondary-button">View full logs <ExternalLink size={14} /></button></span></div>
-        <pre>{`May 22 10:24:33.123    Job started on worker worker-eu-west-1-7f8d9c
-May 22 10:24:33.456    Pulling image python:3.10-slim
-May 22 10:24:34.789    Image already present on worker
-May 22 10:24:35.012    Executing command: python sleep.py --duration 60
-May 22 10:24:35.345    Job is running...`}</pre>
+      <section className="panel log-panel" id="job-logs">
+        <div className="panel-title"><h2>Log preview</h2><span>Showing last {stdout?.lines.length ?? 0} lines <button className="secondary-button" onClick={() => queryClient.invalidateQueries({ queryKey: ["job-log", jobId] })}>Refresh logs <ExternalLink size={14} /></button></span></div>
+        <pre>{stdout?.available ? stdout.lines.join("\n") : "Logs will appear here once a worker writes stdout for this attempt."}</pre>
+      </section>
+      <section className="panel">
+        <div className="panel-title"><h2>Events</h2><span>{events.length} recorded</span></div>
+        <div className="mini-table compact-jobs">
+          <span>Event</span><span>Attempt</span><span>Time</span><span>Message</span>
+          {events.length ? events.map((event) => (
+            <Fragment key={event.eventId}>
+              <b>{event.eventType}</b><span>{event.attemptId?.slice(0, 8) ?? "-"}</span><span>{formatDate(event.createdAt)}</span><span>{eventMessage(event)}</span>
+            </Fragment>
+          )) : <><b>-</b><span>-</span><span>-</span><span>No events yet</span></>}
+        </div>
       </section>
     </>
   );
 }
 
-function CreateJobPage() {
-  const [step, setStep] = useState(2);
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    await fetch("/api/jobs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: form.get("name") || "Example sleep job",
-        image: form.get("image") || "python:3.11",
-        command: form.get("command") || "python sleep.py",
-        regionMode: form.get("regionMode") || "PREFER",
-        preferredRegion: form.get("preferredRegion") || "eu-central-1",
-        requestedCpu: Number(form.get("requestedCpu") || 4),
-        requestedMemoryMb: Number(form.get("requestedMemoryMb") || 8192),
-        requestedVramMb: Number(form.get("requestedVramMb") || 4096),
-        priority: Number(form.get("priority") || 0),
-        timeoutSeconds: Number(form.get("timeoutSeconds") || 3600),
-        maxRetries: Number(form.get("maxRetries") || 3),
-        environment: {},
-        tags: {},
-      }),
-    }).catch(() => undefined);
-    navigate("jobs");
+function timelineSteps(job?: ApiJobDetail, events: ApiJobEvent[] = []): [string, string, string][] {
+  if (!job) {
+    return [["Loading", "-", "current"], ["Queued", "-", "future"], ["Running", "-", "future"], ["Finished", "-", "future"]];
   }
+  const eventSteps = events.slice(-4).map((event) => [titleCaseStatus(event.eventType.replace(".", "_")), formatDate(event.createdAt), "done"] as [string, string, string]);
+  if (eventSteps.length) {
+    const last = eventSteps[eventSteps.length - 1];
+    eventSteps[eventSteps.length - 1] = [last[0], last[1], ["SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED", "DEAD_LETTER"].includes(job.status) ? "done" : "current"];
+    return eventSteps;
+  }
+  return [
+    ["Queued", formatDate(job.queuedAt), "done"],
+    ["Routed", formatDate(job.routedAt), job.routedAt ? "done" : "future"],
+    ["Running", formatDate(job.startedAt), job.startedAt ? "current" : "future"],
+    [titleCaseStatus(job.status), formatDate(job.finishedAt), job.finishedAt ? "done" : "future"],
+  ];
+}
+
+function eventMessage(event: ApiJobEvent) {
+  const reason = event.payload?.failureReason ?? event.payload?.reason;
+  if (typeof reason === "string" && reason) return reason;
+  const workerName = event.payload?.workerName;
+  if (typeof workerName === "string" && workerName) return workerName;
+  return titleCaseStatus(event.eventType.replace(".", "_"));
+}
+
+function errorMessage(error: unknown) {
+  if (error instanceof ApiError) {
+    const fieldMessages = error.body?.fields ? Object.values(error.body.fields).join(" ") : "";
+    return [error.body?.message, fieldMessages].filter(Boolean).join(" ");
+  }
+  return error instanceof Error ? error.message : "Something went wrong.";
+}
+
+type JobDraft = {
+  name: string;
+  image: string;
+  command: string;
+  requestedCpu: string;
+  requestedMemoryMb: string;
+  requestedVramMb: string;
+  timeoutSeconds: string;
+  priority: string;
+  maxRetries: string;
+  regionMode: string;
+  preferredRegion: string;
+  estimatedRuntimeSeconds: string;
+};
+
+const defaultDraft: JobDraft = {
+  name: "Example sleep job",
+  image: "alpine:latest",
+  command: "sh -c \"echo hello from PulseGrid && sleep 5\"",
+  requestedCpu: "1",
+  requestedMemoryMb: "256",
+  requestedVramMb: "",
+  timeoutSeconds: "60",
+  priority: "0",
+  maxRetries: "1",
+  regionMode: "PREFER",
+  preferredRegion: "eu",
+  estimatedRuntimeSeconds: "",
+};
+
+function CreateJobWorkflowPage() {
+  const queryClient = useQueryClient();
+  const [step, setStep] = useState(1);
+  const [draft, setDraft] = useState<JobDraft>(defaultDraft);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [draftSaved, setDraftSaved] = useState(false);
+  const mutation = useMutation({
+    mutationFn: () => submitJob({
+      userId: "00000000-0000-0000-0000-000000000001",
+      name: draft.name,
+      image: draft.image,
+      command: draft.command,
+      environment: {},
+      preferredRegion: draft.regionMode === "ANY" ? null : draft.preferredRegion,
+      regionMode: draft.regionMode,
+      requestedCpu: Number(draft.requestedCpu),
+      requestedMemoryMb: Number(draft.requestedMemoryMb),
+      requestedVramMb: draft.requestedVramMb ? Number(draft.requestedVramMb) : null,
+      priority: Number(draft.priority),
+      timeoutSeconds: Number(draft.timeoutSeconds),
+      maxRetries: Number(draft.maxRetries),
+      estimatedRuntimeSeconds: draft.estimatedRuntimeSeconds ? Number(draft.estimatedRuntimeSeconds) : null,
+      scheduledFor: null,
+      tags: {},
+    }),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ["jobs"] });
+      navigate("job-detail", result.jobId);
+    },
+  });
+  const updateDraft = (field: keyof JobDraft) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+    setDraft((current) => ({ ...current, [field]: event.target.value }));
+    setDraftSaved(false);
+  };
   const stepInfo = [["Basics", "Job details and inputs"], ["Resources", "Compute and runtime resources"], ["Execution", "Scheduling and behavior"], ["Review", "Confirm and submit"]];
+
   return (
     <>
       <PageHeader title="Create Job" subtitle="Configure your job in a few simple steps" />
@@ -459,41 +706,62 @@ function CreateJobPage() {
           </button>
         ))}
       </div>
-      <form className="panel create-panel" onSubmit={submit}>
+      <form className="panel create-panel" onSubmit={(event) => { event.preventDefault(); mutation.mutate(); }}>
         <div className="section-heading"><h2>{step === 1 ? "Job basics" : step === 2 ? "Resource requirements" : step === 3 ? "Execution behavior" : "Review job"}</h2><p>{step === 2 ? "Define the compute and runtime resources for your job." : "Configure the values used by the scheduler and worker."}</p></div>
+        {mutation.error && <div className="inline-error">{errorMessage(mutation.error)}</div>}
+        {draftSaved && <div className="inline-success">Draft saved locally for this session.</div>}
         <div className="form-grid">
-          {step === 1 ? (
+          {step === 1 && (
             <>
-              <label>Name<input name="name" defaultValue="Example sleep job" /></label>
-              <label>Container image<input name="image" defaultValue="python:3.11" /></label>
-              <label className="span-2">Command<input name="command" defaultValue="python sleep.py --duration 60" /></label>
+              <label>Name<input name="name" value={draft.name} onChange={updateDraft("name")} /></label>
+              <label>Container image<input name="image" value={draft.image} onChange={updateDraft("image")} /></label>
+              <label className="span-2">Command<input name="command" value={draft.command} onChange={updateDraft("command")} /></label>
             </>
-          ) : (
+          )}
+          {step === 2 && (
             <>
-              <label>CPU vCores<input name="requestedCpu" type="number" defaultValue="4" /><small>Number of virtual CPU cores</small></label>
-              <label>Memory (MB)<input name="requestedMemoryMb" type="number" defaultValue="8192" /><small>Amount of RAM in megabytes</small></label>
-              <label>VRAM (MB) <i>(optional)</i><input name="requestedVramMb" type="number" defaultValue="4096" /><small>GPU memory in MB (if applicable)</small></label>
-              <label>Timeout (Seconds)<input name="timeoutSeconds" type="number" defaultValue="3600" /><small>Maximum time before job times out</small></label>
-              <label>Priority<select name="priority" defaultValue="0"><option value="0">Normal</option><option value="1">High</option></select><small>Higher priority jobs are scheduled first</small></label>
-              <label>Max Retries<input name="maxRetries" type="number" defaultValue="3" /><small>Number of times to retry on failure</small></label>
-              <label>Region Mode<select name="regionMode" defaultValue="PREFER"><option value="ANY">Any</option><option value="PREFER">Preferred</option><option value="REQUIRE">Required</option></select><small>How strictly to use the preferred region</small></label>
-              <label>Preferred Region<select name="preferredRegion" defaultValue="eu-central-1"><option>eu-central-1</option><option>eu-west-1</option><option>us-east-1</option></select><small>Preferred region for execution</small></label>
+              <label>CPU vCores<input name="requestedCpu" type="number" min="1" value={draft.requestedCpu} onChange={updateDraft("requestedCpu")} /><small>Number of virtual CPU cores</small></label>
+              <label>Memory (MB)<input name="requestedMemoryMb" type="number" min="1" value={draft.requestedMemoryMb} onChange={updateDraft("requestedMemoryMb")} /><small>Amount of RAM in megabytes</small></label>
+              <label>VRAM (MB) <i>(optional)</i><input name="requestedVramMb" type="number" min="0" value={draft.requestedVramMb} onChange={updateDraft("requestedVramMb")} /><small>Leave blank unless the job needs GPU memory</small></label>
+              <label>Timeout (Seconds)<input name="timeoutSeconds" type="number" min="1" value={draft.timeoutSeconds} onChange={updateDraft("timeoutSeconds")} /><small>Maximum time before job times out</small></label>
+            </>
+          )}
+          {step === 3 && (
+            <>
+              <label>Priority<select name="priority" value={draft.priority} onChange={updateDraft("priority")}><option value="0">Normal</option><option value="1">High</option><option value="2">Urgent</option></select><small>Higher priority jobs are scheduled first</small></label>
+              <label>Max Retries<input name="maxRetries" type="number" min="0" value={draft.maxRetries} onChange={updateDraft("maxRetries")} /><small>Number of times to retry on failure</small></label>
+              <label>Region Mode<select name="regionMode" value={draft.regionMode} onChange={updateDraft("regionMode")}><option value="ANY">Any</option><option value="PREFER">Preferred</option><option value="REQUIRE">Required</option></select><small>How strictly to use the preferred region</small></label>
+              <label>Preferred Region<select name="preferredRegion" value={draft.preferredRegion} onChange={updateDraft("preferredRegion")} disabled={draft.regionMode === "ANY"}><option value="eu">Europe local</option><option value="am">Americas local</option></select><small>Regions seeded in the local backend</small></label>
+            </>
+          )}
+          {step === 4 && (
+            <>
+              <label>Name<input value={draft.name} onChange={updateDraft("name")} /></label>
+              <label>Image<input value={draft.image} onChange={updateDraft("image")} /></label>
+              <label className="span-2">Command<input value={draft.command} onChange={updateDraft("command")} /></label>
+              <label>Resources<input value={`${draft.requestedCpu} CPU, ${draft.requestedMemoryMb} MB`} readOnly /></label>
+              <label>Placement<input value={draft.regionMode === "ANY" ? "Any region" : `${draft.regionMode} ${draft.preferredRegion}`} readOnly /></label>
             </>
           )}
         </div>
-        <button type="button" className="advanced-row"><Settings size={18} /><span><strong>Advanced settings (optional)</strong><small>Fine-tune environment, storage, and networking options</small></span><ChevronDown size={17} /></button>
+        <button type="button" className="advanced-row" onClick={() => setAdvancedOpen((open) => !open)}><Settings size={18} /><span><strong>Advanced settings (optional)</strong><small>Fine-tune runtime estimates before submission</small></span><ChevronDown size={17} /></button>
+        {advancedOpen && (
+          <div className="form-grid advanced-grid">
+            <label>Estimated runtime (Seconds)<input type="number" min="1" value={draft.estimatedRuntimeSeconds} onChange={updateDraft("estimatedRuntimeSeconds")} /><small>Optional hint for scheduling experiments</small></label>
+          </div>
+        )}
         <div className="form-actions">
           <button type="button" className="secondary-button" onClick={() => setStep(Math.max(1, step - 1))}><ArrowLeft size={16} />Back</button>
           <span />
-          <button type="button" className="secondary-button"><Save size={16} />Save draft</button>
-          {step < 4 ? <button type="button" className="primary-button" onClick={() => setStep(step + 1)}>Next <ArrowRight size={17} /></button> : <button className="primary-button">Submit Job <ArrowRight size={17} /></button>}
+          <button type="button" className="secondary-button" onClick={() => { sessionStorage.setItem("pulsegrid.jobDraft", JSON.stringify(draft)); setDraftSaved(true); }}><Save size={16} />Save draft</button>
+          {step < 4 ? <button type="button" className="primary-button" onClick={() => setStep(step + 1)}>Next <ArrowRight size={17} /></button> : <button className="primary-button" disabled={mutation.isPending}>Submit Job <ArrowRight size={17} /></button>}
         </div>
       </form>
     </>
   );
 }
 
-function ClustersPage() {
+function ClustersPage({ clusters }: { clusters: Cluster[] }) {
   return (
     <>
       <PageHeader title="Clusters" subtitle="Browse regions, health, and capacity" />
@@ -506,7 +774,7 @@ function ClustersPage() {
         <div className="data-table clusters-table">
           <div className="table-row table-head"><span><EmptyCheckbox /></span><span>Cluster Name ↓</span><span>Region</span><span>Status</span><span>Workers</span><span>Available CPU</span><span>Memory</span><span>Running Jobs</span><span>Last Capacity Report ↓</span><span /></div>
           {clusters.map((cluster) => (
-            <button className="table-row" key={cluster.name} onClick={() => navigate("cluster-detail")}>
+            <button className="table-row" key={cluster.id} onClick={() => navigate("cluster-detail", cluster.id)}>
               <span><EmptyCheckbox /></span>
               <span className="name-cell"><span className="resource-icon"><Server size={19} /></span><span><strong>{cluster.name}</strong><small>{cluster.name}</small></span></span>
               <span>{cluster.region}</span><span><StatusBadge status={cluster.status} /></span><span>{cluster.workers}</span>
@@ -516,48 +784,51 @@ function ClustersPage() {
             </button>
           ))}
         </div>
-        <TableFooter text="Showing 1 to 4 of 4 clusters" />
+        <TableFooter text={clusters.length ? `Showing 1 to ${clusters.length} of ${clusters.length} clusters` : "No clusters configured"} />
       </section>
     </>
   );
 }
 
-function ClusterDetailPage() {
+function ClusterDetailPage({ clusterId, clusters, workers, jobs }: { clusterId: string | null; clusters: Cluster[]; workers: Worker[]; jobs: Job[] }) {
+  const cluster = clusters.find((item) => item.id === clusterId) ?? clusters[0] ?? demoClusters[0];
+  const clusterWorkers = workers.filter((worker) => worker.cluster === cluster.region || worker.cluster === cluster.name);
+  const recentJobs = jobs.filter((job) => job.region === cluster.region || job.region === "any").slice(0, 5);
   return (
     <>
       <button className="back-link" onClick={() => navigate("clusters")}><ArrowLeft size={16} />Back to Clusters</button>
       <div className="detail-header">
-        <div><div className="title-line"><h1>eu-central-1</h1><StatusBadge status="Healthy" /></div><p>Region: eu-central-1 <i /> Workers: 8 <i /> Created May 1, 2025 10:12 AM</p></div>
-        <div className="page-actions"><button className="secondary-button"><Users size={17} />Drain Cluster</button><button className="secondary-button"><Gauge size={17} />View Workers</button><IconButton label="More actions"><Ellipsis size={19} /></IconButton></div>
+        <div><div className="title-line"><h1>{cluster.name}</h1><StatusBadge status={cluster.status} /></div><p>Region: {cluster.region} <i /> Workers: {cluster.workers} <i /> Last report {cluster.report}</p></div>
+        <div className="page-actions"><button className="secondary-button" onClick={() => navigate("workers")}><Users size={17} />View Workers</button><button className="secondary-button" onClick={() => navigate("jobs")}><Gauge size={17} />View Jobs</button><IconButton label="More actions"><Ellipsis size={19} /></IconButton></div>
       </div>
       <div className="tabs">{["Overview", "Workers", "Capacity", "Recent Jobs", "Events"].map((tab, index) => <button className={index === 0 ? "active" : ""} key={tab}>{tab}</button>)}</div>
       <div className="two-column cluster-overview">
         <section className="panel capacity-panel">
           <h2>Capacity</h2>
-          <div className="capacity-metric"><Cpu size={24} /><span><b>CPU</b><ProgressBar value={62} /><small>49.6 / 80 vCPU</small></span><strong>62% used</strong></div>
-          <div className="capacity-metric"><HardDrive size={24} /><span><b>Memory</b><ProgressBar value={58} /><small>94.3 / 162 GiB</small></span><strong>58% used</strong></div>
-          <div className="capacity-report"><Clock3 size={16} />Last capacity report <span>May 22, 2025 10:05:20 AM</span></div>
+          <div className="capacity-metric"><Cpu size={24} /><span><b>CPU</b><ProgressBar value={100 - cluster.cpuFree} /><small>{cluster.cpuFree}% available</small></span><strong>{100 - cluster.cpuFree}% used</strong></div>
+          <div className="capacity-metric"><HardDrive size={24} /><span><b>Memory</b><ProgressBar value={100 - cluster.memoryFree} /><small>{cluster.memoryFree}% available</small></span><strong>{100 - cluster.memoryFree}% used</strong></div>
+          <div className="capacity-report"><Clock3 size={16} />Last capacity report <span>{cluster.report}</span></div>
         </section>
         <section className="panel worker-health">
           <div className="panel-title"><h2>Worker health</h2><FilterControl>All workers</FilterControl></div>
           <div className="health-content">
-            <div className="health-list"><span><i className="green" />Healthy <b>6</b><em>75%</em></span><span><i className="amber" />Degraded <b>1</b><em>12.5%</em></span><span><i className="red" />Unhealthy <b>0</b><em>0%</em></span><span><i className="gray" />Unknown <b>1</b><em>12.5%</em></span></div>
-            <div className="donut"><strong>8</strong><span>Total</span></div>
+            <div className="health-list"><span><i className="green" />Healthy <b>{clusterWorkers.filter((worker) => worker.status === "Healthy").length}</b><em /></span><span><i className="amber" />Degraded <b>{clusterWorkers.filter((worker) => worker.status === "Degraded").length}</b><em /></span><span><i className="red" />Unhealthy <b>0</b><em /></span><span><i className="gray" />Offline <b>{clusterWorkers.filter((worker) => worker.status === "Offline").length}</b><em /></span></div>
+            <div className="donut"><strong>{clusterWorkers.length}</strong><span>Total</span></div>
           </div>
           <div className="normal-banner"><CheckCircle2 size={17} />Cluster is operating normally</div>
         </section>
-        <section className="panel"><div className="panel-title"><h2>Recent jobs</h2><button className="text-button">View all jobs <ArrowRight size={15} /></button></div><CompactJobs /></section>
-        <section className="panel"><div className="panel-title"><h2>Workers</h2><button className="text-button">View all workers <ArrowRight size={15} /></button></div><div className="mini-table worker-mini"><span>Worker</span><span>Status</span><span>CPU</span><span>Memory</span>{workers.slice(0, 5).map((worker) => <Fragment key={worker.id}><b>{worker.name}</b><StatusBadge status={worker.status} /><span>{worker.cpu}%</span><span>{worker.memory}%</span></Fragment>)}</div></section>
+        <section className="panel"><div className="panel-title"><h2>Recent jobs</h2><button className="text-button" onClick={() => navigate("jobs")}>View all jobs <ArrowRight size={15} /></button></div><CompactJobs jobs={recentJobs.length ? recentJobs : jobs.slice(0, 5)} /></section>
+        <section className="panel"><div className="panel-title"><h2>Workers</h2><button className="text-button" onClick={() => navigate("workers")}>View all workers <ArrowRight size={15} /></button></div><div className="mini-table worker-mini"><span>Worker</span><span>Status</span><span>CPU</span><span>Memory</span>{(clusterWorkers.length ? clusterWorkers : workers).slice(0, 5).map((worker) => <Fragment key={worker.id}><b>{worker.name}</b><StatusBadge status={worker.status} /><span>{worker.cpu}%</span><span>{worker.memory}%</span></Fragment>)}</div></section>
       </div>
     </>
   );
 }
 
-function CompactJobs() {
-  return <div className="mini-table compact-jobs"><span>Name</span><span>Status</span><span>Region</span><span>Duration</span>{demoJobs.slice(3, 8).map((job) => <Fragment key={job.id}><b>{job.name}<small>{job.id}</small></b><StatusBadge status={job.status} /><Region name="eu-central-1" /><span>{job.duration}</span></Fragment>)}</div>;
+function CompactJobs({ jobs }: { jobs: Job[] }) {
+  return <div className="mini-table compact-jobs"><span>Name</span><span>Status</span><span>Region</span><span>Duration</span>{jobs.slice(0, 5).map((job) => <Fragment key={job.id}><b>{job.name}<small>{job.id}</small></b><StatusBadge status={job.status} /><Region name={job.region} /><span>{job.duration}</span></Fragment>)}</div>;
 }
 
-function WorkersPage() {
+function WorkersPage({ workers }: { workers: Worker[] }) {
   return (
     <>
       <PageHeader title="Workers" subtitle="Browse worker nodes, health, and current load" />
@@ -578,13 +849,13 @@ function WorkersPage() {
             </div>
           ))}
         </div>
-        <TableFooter text="Showing 1 to 8 of 27 workers" />
+        <TableFooter text={workers.length ? `Showing 1 to ${workers.length} of ${workers.length} workers` : "No workers registered"} />
       </section>
     </>
   );
 }
 
-function HistoryPage() {
+function HistoryPage({ jobs }: { jobs: Job[] }) {
   const [drawerOpen, setDrawerOpen] = useState(true);
   return (
     <div className={drawerOpen ? "history-layout drawer-visible" : "history-layout"}>
@@ -596,14 +867,14 @@ function HistoryPage() {
         <section className="table-card">
           <div className="data-table history-table">
             <div className="table-row table-head"><span><EmptyCheckbox /></span><span>Name</span><span>Final Status</span><span>Region</span><span>Started ↓</span><span>Finished</span><span>Duration</span><span>Attempts</span><span>Triggered By</span></div>
-            {demoJobs.map((job, index) => (
+            {jobs.map((job, index) => (
               <button className={`table-row${index === 0 ? " selected" : ""}`} key={job.id} onClick={() => setDrawerOpen(true)}>
                 <span><EmptyCheckbox /></span><span className="name-cell"><JobTypeIcon type={job.type} /><span><strong>{job.name}</strong><small>{job.id}</small></span></span>
                 <span><StatusBadge status={job.status === "Running" || job.status === "Queued" ? "Succeeded" : job.status} /></span><Region name={job.region} /><span>{job.created}</span><span>May 22, 10:26:43 AM</span><span>{job.duration}</span><span>1</span><span>alice@pulsegrid.dev</span>
               </button>
             ))}
           </div>
-          <TableFooter text="Showing 1 to 8 of 128 jobs" />
+          <TableFooter text={jobs.length ? `Showing 1 to ${jobs.length} of ${jobs.length} jobs` : "No history yet"} />
         </section>
       </div>
       {drawerOpen && <HistoryDrawer close={() => setDrawerOpen(false)} />}
@@ -647,9 +918,15 @@ function Toggle({ label, detail }: { label: string; detail: string }) {
 }
 
 function Dashboard() {
-  const { data: jobs = demoJobs } = useQuery({ queryKey: ["jobs"], queryFn: fetchJobs });
+  const queryClient = useQueryClient();
+  const { data: fetchedJobs = [], isError: jobsOffline } = useQuery({ queryKey: ["jobs"], queryFn: fetchJobs });
+  const { data: fetchedClusters = [], isError: clustersOffline } = useQuery({ queryKey: ["clusters"], queryFn: fetchClusters });
+  const { data: fetchedWorkers = [], isError: workersOffline } = useQuery({ queryKey: ["workers"], queryFn: fetchWorkers });
+  const jobs = jobsOffline ? demoJobs : fetchedJobs;
+  const clusters = clustersOffline ? demoClusters : fetchedClusters;
+  const workers = workersOffline ? demoWorkers : fetchedWorkers;
   const [view, setView] = useState<View>(viewFromHash);
-  const [wsStatus, setWsStatus] = useState("connected");
+  const [wsStatus, setWsStatus] = useState("connecting");
 
   useEffect(() => {
     const onHash = () => setView(viewFromHash());
@@ -663,26 +940,45 @@ function Dashboard() {
     try {
       socket = new WebSocket(`${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`);
       socket.onopen = () => setWsStatus("connected");
-      socket.onclose = () => setWsStatus("connected");
-      socket.onerror = () => setWsStatus("connected");
+      socket.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data) as { kind?: string; jobId?: string };
+          if (payload.kind === "job-event") {
+            queryClient.invalidateQueries({ queryKey: ["jobs"] });
+            queryClient.invalidateQueries({ queryKey: ["clusters"] });
+            queryClient.invalidateQueries({ queryKey: ["workers"] });
+            if (payload.jobId) {
+              queryClient.invalidateQueries({ queryKey: ["job", payload.jobId] });
+              queryClient.invalidateQueries({ queryKey: ["job-attempts", payload.jobId] });
+              queryClient.invalidateQueries({ queryKey: ["job-events", payload.jobId] });
+            }
+          }
+        } catch {
+          queryClient.invalidateQueries({ queryKey: ["jobs"] });
+        }
+      };
+      socket.onclose = () => setWsStatus("disconnected");
+      socket.onerror = () => setWsStatus("disconnected");
     } catch {
-      setWsStatus("connected");
+      setWsStatus("disconnected");
     }
     return () => socket?.close();
-  }, []);
+  }, [queryClient]);
 
   const content = useMemo(() => {
+    const selectedJobId = selectedJobIdFromHash() ?? jobs[0]?.id ?? null;
+    const selectedClusterId = selectedClusterIdFromHash() ?? clusters[0]?.id ?? null;
     switch (view) {
-      case "job-detail": return <JobDetailPage />;
-      case "create": return <CreateJobPage />;
-      case "clusters": return <ClustersPage />;
-      case "cluster-detail": return <ClusterDetailPage />;
-      case "workers": return <WorkersPage />;
-      case "history": return <HistoryPage />;
+      case "job-detail": return <JobRuntimeDetailPage jobId={selectedJobId} />;
+      case "create": return <CreateJobWorkflowPage />;
+      case "clusters": return <ClustersPage clusters={clusters} />;
+      case "cluster-detail": return <ClusterDetailPage clusterId={selectedClusterId} clusters={clusters} workers={workers} jobs={jobs} />;
+      case "workers": return <WorkersPage workers={workers} />;
+      case "history": return <HistoryPage jobs={jobs} />;
       case "settings": return <SettingsPage />;
-      default: return <JobsPage jobs={jobs.length ? jobs : demoJobs} />;
+      default: return <JobsPage jobs={jobs} />;
     }
-  }, [jobs, view]);
+  }, [clusters, jobs, view, workers]);
 
   return <AppShell view={view} wsStatus={wsStatus}>{content}</AppShell>;
 }

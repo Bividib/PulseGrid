@@ -54,6 +54,15 @@ public class GlobalExceptionHandler {
         ));
     }
 
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ApiErrorResponse> handleInvalidArgument(IllegalArgumentException exception) {
+        return ResponseEntity.badRequest().body(new ApiErrorResponse(
+                "INVALID_REQUEST",
+                exception.getMessage(),
+                Map.of()
+        ));
+    }
+
     @ExceptionHandler(NoSuchElementException.class)
     public ResponseEntity<ApiErrorResponse> handleNotFound(NoSuchElementException exception) {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(new ApiErrorResponse(

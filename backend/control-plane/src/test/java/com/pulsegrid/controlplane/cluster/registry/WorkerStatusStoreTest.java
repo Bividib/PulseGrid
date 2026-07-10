@@ -33,14 +33,15 @@ class WorkerStatusStoreTest {
     );
 
     @Test
-    void transitionTimestampUsesStoreClockNotLastHeartbeatReceipt() {
-        store.persistTransition(snapshot());
+    void acceptedHeartbeatUpdatesLivenessAndOptionalTransitionTimestamp() {
+        store.persistHeartbeat(snapshot(), true);
 
         ArgumentCaptor<SqlParameterSource> params = ArgumentCaptor.forClass(SqlParameterSource.class);
         verify(jdbcTemplate).update(anyString(), params.capture());
 
         MapSqlParameterSource values = (MapSqlParameterSource) params.getValue();
         assertThat(values.getValue("lastSeenAt")).isEqualTo(Timestamp.from(HEARTBEAT_RECEIVED_AT));
+        assertThat(values.getValue("statusChanged")).isEqualTo(true);
         assertThat(values.getValue("lastStatusChangeAt")).isEqualTo(Timestamp.from(TRANSITION_AT));
         assertThat(values.getValue("updatedAt")).isEqualTo(Timestamp.from(TRANSITION_AT));
     }

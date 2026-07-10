@@ -1,0 +1,244 @@
+package com.pulsegrid.worker.executor;
+
+import com.pulsegrid.common.messaging.commands.CancelWorkerAttemptCommand;
+import com.pulsegrid.common.messaging.commands.RunAttemptCommand;
+import com.pulsegrid.worker.artifacts.ArtifactStore;
+import com.pulsegrid.worker.artifacts.AttemptArtifactPaths;
+import com.pulsegrid.worker.events.AttemptLifecyclePublisher;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.stereotype.Service;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+
+@Service
+public class WorkerRunCommandService {
+    private static final Logger log = LoggerFactory.getLogger(WorkerRunCommandService.class);
+
+    private final JobExecutor jobExecutor;
+    private final ArtifactStore artifactStore;
+    private final AttemptLifecyclePublisher lifecyclePublisher;
+    private final TaskExecutor taskExecutor;
+    private final Clock clock;
+    private final ConcurrentMap<UUID, ActiveExecution> executions = new ConcurrentHashMap<>();
+
+    public WorkerRunCommandService(
+            JobExecutor jobExecutor,
+            ArtifactStore artifactStore,
+            AttemptLifecyclePublisher lifecyclePublisher,
+            @Qualifier("applicationTaskExecutor")
+            TaskExecutor taskExecutor,
+            Clock clock
+    ) {
+        this.jobExecutor = jobExecutor;
+        this.artifactStore = artifactStore;
+        this.lifecyclePublisher = lifecyclePublisher;
+        this.taskExecutor = taskExecutor;
+        this.clock = clock;
+    }
+
+    public void accept(RunAttemptCommand command) {
+        ActiveExecution candidate = new ActiveExecution(command);
+        ActiveExecution existing = executions.putIfAbsent(command.attemptId(), candidate);
+        if (existing != null) {
+            existing.requireSameAssignment(command);
+            log.info("Ignoring duplicate run command for attempt {}.", command.attemptId());
+            return;
+        }
+        taskExecutor.execute(() -> run(candidate));
+    }
+
+    public void cancel(CancelWorkerAttemptCommand command) {
+        ActiveExecution execution = executions.get(command.attemptId());
+        if (execution == null) {
+            log.warn("Ignoring cancel command for unknown attempt {}.", command.attemptId());
+            return;
+        }
+
+        Optional<ExecutionHandle> maybeHandle = execution.requestCancel(command);
+        maybeHandle.ifPresent(handle -> {
+            log.info("Cancelling attempt {} execution {}.", command.attemptId(), handle.executionId());
+            jobExecutor.cancel(handle);
+        });
+    }
+
+    private void run(ActiveExecution execution) {
+        RunAttemptCommand command = execution.command();
+        AttemptArtifactPaths paths = null;
+        ExecutionHandle handle = null;
+        try {
+            paths = artifactStore.prepare(command);
+            handle = jobExecutor.start(command, paths);
+            execution.markStarted(handle);
+            artifactStore.writeStartedMetadata(command, paths, handle.executionId(), handle.startedAt());
+            lifecyclePublisher.publishStarted(command, handle.executionId(), handle.startedAt());
+            if (execution.cancelRequested()) {
+                jobExecutor.cancel(handle);
+            }
+
+            ExecutionResult result = jobExecutor.await(handle, Duration.ofSeconds(command.timeoutSeconds()));
+            if (execution.cancelRequested()) {
+                publishCancelled(
+                        command,
+                        paths,
+                        handle.executionId(),
+                        execution.cancellationReason(),
+                        handle.startedAt(),
+                        result.finishedAt()
+                );
+                execution.markTerminal();
+            } else if (result.succeeded()) {
+                artifactStore.writeTerminalMetadata(
+                        command,
+                        paths,
+                        handle.executionId(),
+                        result.exitCode(),
+                        "SUCCEEDED",
+                        null,
+                        handle.startedAt(),
+                        result.finishedAt()
+                );
+                lifecyclePublisher.publishCompleted(command, paths, result.finishedAt());
+                execution.markTerminal();
+            } else {
+                publishFailure(
+                        command,
+                        paths,
+                        handle.executionId(),
+                        result.exitCode(),
+                        result.failureReason(),
+                        handle.startedAt(),
+                        result.finishedAt()
+                );
+                execution.markTerminal();
+            }
+        } catch (Exception ex) {
+            if (handle == null) {
+                log.warn("Attempt {} failed before an execution handle was created.", command.attemptId(), ex);
+            }
+            String executionId = handle == null ? "not-started" : handle.executionId();
+            if (paths != null) {
+                if (execution.cancelRequested()) {
+                    publishCancelled(
+                            command,
+                            paths,
+                            executionId,
+                            execution.cancellationReason(),
+                            handle == null ? null : handle.startedAt(),
+                            clock.instant()
+                    );
+                } else {
+                    publishFailure(
+                            command,
+                            paths,
+                            executionId,
+                            null,
+                            ex.getMessage(),
+                            handle == null ? null : handle.startedAt(),
+                            clock.instant()
+                    );
+                }
+            }
+            execution.markTerminal();
+        }
+    }
+
+    private void publishFailure(
+            RunAttemptCommand command,
+            AttemptArtifactPaths paths,
+            String executionId,
+            Integer exitCode,
+            String reason,
+            java.time.Instant startedAt,
+            java.time.Instant finishedAt
+    ) {
+        artifactStore.writeTerminalMetadata(command, paths, executionId, exitCode, "FAILED", reason, startedAt, finishedAt);
+        lifecyclePublisher.publishFailed(command, paths, exitCode, reason == null ? "Execution failed." : reason, finishedAt);
+    }
+
+    private void publishCancelled(
+            RunAttemptCommand command,
+            AttemptArtifactPaths paths,
+            String executionId,
+            String reason,
+            java.time.Instant startedAt,
+            java.time.Instant cancelledAt
+    ) {
+        String effectiveReason = reason == null || reason.isBlank() ? "Cancellation requested." : reason;
+        artifactStore.writeTerminalMetadata(command, paths, executionId, null, "CANCELLED", effectiveReason, startedAt, cancelledAt);
+        lifecyclePublisher.publishCancelled(command, paths, effectiveReason, cancelledAt);
+    }
+
+    private static final class ActiveExecution {
+        private final RunAttemptCommand command;
+        private volatile boolean terminal;
+        private volatile ExecutionHandle handle;
+        private volatile String cancellationReason;
+
+        private ActiveExecution(RunAttemptCommand command) {
+            this.command = command;
+        }
+
+        private RunAttemptCommand command() {
+            return command;
+        }
+
+        private void markStarted(ExecutionHandle handle) {
+            this.handle = handle;
+        }
+
+        private Optional<ExecutionHandle> requestCancel(CancelWorkerAttemptCommand cancelCommand) {
+            requireSameAssignment(cancelCommand);
+            if (terminal) {
+                log.debug("Ignoring cancel command for terminal attempt {}.", cancelCommand.attemptId());
+                return Optional.empty();
+            }
+            this.cancellationReason = cancelCommand.reason();
+            return Optional.ofNullable(handle);
+        }
+
+        private boolean cancelRequested() {
+            return cancellationReason != null;
+        }
+
+        private String cancellationReason() {
+            return cancellationReason;
+        }
+
+        private void markTerminal() {
+            this.terminal = true;
+        }
+
+        private void requireSameAssignment(RunAttemptCommand duplicate) {
+            if (!Objects.equals(command.jobId(), duplicate.jobId())
+                    || !Objects.equals(command.workerId(), duplicate.workerId())
+                    || command.assignmentGeneration() != duplicate.assignmentGeneration()
+                    || !Objects.equals(command.fencingToken(), duplicate.fencingToken())) {
+                throw new IllegalArgumentException("Attempt " + command.attemptId() + " already has a different execution.");
+            }
+            if (terminal) {
+                log.debug("Duplicate command arrived after terminal execution for attempt {}.", command.attemptId());
+            } else if (handle != null) {
+                log.debug("Duplicate command arrived while attempt {} is running as {}.", command.attemptId(), handle.executionId());
+            }
+        }
+
+        private void requireSameAssignment(CancelWorkerAttemptCommand cancelCommand) {
+            if (!Objects.equals(command.jobId(), cancelCommand.jobId())
+                    || !Objects.equals(command.workerId(), cancelCommand.workerId())
+                    || command.attemptNumber() != cancelCommand.attemptNumber()
+                    || command.assignmentGeneration() != cancelCommand.assignmentGeneration()
+                    || !Objects.equals(command.fencingToken(), cancelCommand.fencingToken())) {
+                throw new IllegalArgumentException("Cancel command does not match active attempt " + command.attemptId() + ".");
+            }
+        }
+    }
+}

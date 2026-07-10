@@ -17,6 +17,7 @@ public record AttemptFailedEvent(
         String failureReason,
         String stdoutPath,
         String stderrPath,
+        String artifactDir,
         Instant finishedAt
 ) {
     public AttemptFailedEvent {

@@ -238,6 +238,28 @@ function Wait-ForPostgres {
     throw "Postgres did not become healthy in time."
 }
 
+function Run-SolaceBootstrap {
+    Write-Host "Provisioning Solace queues and subscriptions..."
+
+    Push-Location $Root
+    try {
+        docker compose up --no-deps --force-recreate solace-init
+    } finally {
+        Pop-Location
+    }
+}
+
+function Test-DockerDaemonAvailable {
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & docker info > $null 2> $null
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    return $LASTEXITCODE -eq 0
+}
+
 function Get-JarPath {
     param([string] $Module)
 
@@ -309,6 +331,7 @@ function Start-Stack {
     try {
         docker compose up -d postgres solace
         Wait-ForPostgres
+        Run-SolaceBootstrap
     } finally {
         Pop-Location
     }
@@ -324,6 +347,12 @@ Remove-Item Env:DEBUG -ErrorAction SilentlyContinue
 `$env:SPRING_DATASOURCE_URL = 'jdbc:postgresql://localhost:5432/pulsegrid'
 `$env:SPRING_DATASOURCE_USERNAME = 'pulsegrid'
 `$env:SPRING_DATASOURCE_PASSWORD = 'pulsegrid'
+`$env:SOLACE_HOST = 'tcp://localhost:55555'
+`$env:SOLACE_VPN = 'pulsegrid'
+`$env:SOLACE_USERNAME = 'pulsegrid-control-plane'
+`$env:SOLACE_PASSWORD = 'pulsegrid-control-plane'
+`$env:PULSEGRID_MESSAGING_JMS_ENABLED = 'true'
+`$env:PULSEGRID_OUTBOX_ENABLED = 'true'
 java -jar '$controlPlaneJar'
 "@
 
@@ -338,6 +367,12 @@ Remove-Item Env:DEBUG -ErrorAction SilentlyContinue
 `$env:CLUSTER_REGION = '$($worker.Region)'
 `$env:WORKER_CPU = '$($worker.Cpu)'
 `$env:WORKER_MEMORY_MB = '$($worker.MemoryMb)'
+`$env:SOLACE_HOST = 'tcp://localhost:55555'
+`$env:SOLACE_VPN = 'pulsegrid'
+`$env:SOLACE_USERNAME = 'pulsegrid-worker'
+`$env:SOLACE_PASSWORD = 'pulsegrid-worker'
+`$env:PULSEGRID_MESSAGING_JMS_ENABLED = 'true'
+`$env:PULSEGRID_WORKER_ARTIFACT_ROOT = '$((Join-Path $RuntimeDir "artifacts") -replace "\\", "\\")'
 java -jar '$workerJar'
 "@
             Start-ManagedProcess -Name $worker.Name -WorkingDirectory $Root -Command $workerCommand
@@ -369,6 +404,11 @@ function Stop-Stack {
     Stop-ManagedProcess -Name "control-plane"
 
     Write-Host "Stopping postgres and solace..."
+    if (-not (Test-DockerDaemonAvailable)) {
+        Write-Warning "Docker daemon is not reachable, so postgres and solace containers could not be stopped."
+        return
+    }
+
     Push-Location $Root
     try {
         docker compose stop postgres solace
@@ -391,6 +431,11 @@ function Show-Status {
     }
 
     Write-Host ""
+    if (-not (Test-DockerDaemonAvailable)) {
+        Write-Warning "Docker daemon is not reachable, so container status is unavailable."
+        return
+    }
+
     Push-Location $Root
     try {
         docker compose ps postgres solace

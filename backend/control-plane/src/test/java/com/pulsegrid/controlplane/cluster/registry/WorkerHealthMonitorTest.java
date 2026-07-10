@@ -26,8 +26,8 @@ class WorkerHealthMonitorTest {
 
         monitor.checkWorkerHealth();
 
-        verify(workerStatusWriter).persistTransition(first);
-        verify(workerStatusWriter).persistTransition(second);
+        verify(workerStatusWriter).persistHeartbeat(first, true);
+        verify(workerStatusWriter).persistHeartbeat(second, true);
     }
 
     @Test

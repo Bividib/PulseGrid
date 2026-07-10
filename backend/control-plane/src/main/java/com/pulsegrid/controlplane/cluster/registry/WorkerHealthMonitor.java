@@ -16,6 +16,7 @@ public class WorkerHealthMonitor {
 
     @Scheduled(fixedDelayString = "${pulsegrid.worker-registry.health-check-interval-ms:1000}")
     public void checkWorkerHealth() {
-        workerRegistry.markStaleWorkers().forEach(workerStatusWriter::persistTransition);
+        workerRegistry.markStaleWorkers()
+                .forEach(snapshot -> workerStatusWriter.persistHeartbeat(snapshot, true));
     }
 }

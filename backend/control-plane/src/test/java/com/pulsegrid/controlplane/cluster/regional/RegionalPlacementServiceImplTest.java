@@ -10,7 +10,9 @@ import com.pulsegrid.controlplane.cluster.registry.WorkerSnapshot;
 import com.pulsegrid.controlplane.cluster.resource.ResourceManager;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -28,11 +30,15 @@ class RegionalPlacementServiceImplTest {
     private final WorkerRegistry workerRegistry = mock(WorkerRegistry.class);
     private final LocalPlacementPolicy localPlacementPolicy = mock(LocalPlacementPolicy.class);
     private final RegionalPlacementRepository repository = mock(RegionalPlacementRepository.class);
+    private final AttemptLifecycleRepository lifecycleRepository = mock(AttemptLifecycleRepository.class);
+    private final Instant now = Instant.parse("2026-06-20T12:00:00Z");
     private final RegionalPlacementServiceImpl service = new RegionalPlacementServiceImpl(
             workerRegistry,
             new ResourceManager(),
             localPlacementPolicy,
-            repository
+            repository,
+            lifecycleRepository,
+            Clock.fixed(now, ZoneOffset.UTC)
     );
 
     @Test
@@ -63,6 +69,11 @@ class RegionalPlacementServiceImplTest {
 
         assertThat(result.status()).isEqualTo(RegionalPlacementStatus.NO_ELIGIBLE_WORKER);
         verify(repository, never()).assign(any(), any());
+        verify(lifecycleRepository).recordPlacementRejected(
+                command.attemptId(),
+                now,
+                "No live worker in region eu could fit the placement request."
+        );
     }
 
     private PlaceAttemptCommand command() {

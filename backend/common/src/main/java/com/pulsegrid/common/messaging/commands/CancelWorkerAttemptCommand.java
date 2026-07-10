@@ -1,17 +1,20 @@
 package com.pulsegrid.common.messaging.commands;
 
 import java.util.Objects;
+import java.time.Instant;
 import java.util.UUID;
 
 public record CancelWorkerAttemptCommand(
         UUID jobId,
         UUID attemptId,
+        int attemptNumber,
         UUID workerId,
         String workerName,
         String region,
         int assignmentGeneration,
         String fencingToken,
-        String reason
+        String reason,
+        Instant issuedAt
 ) {
     public CancelWorkerAttemptCommand {
         Objects.requireNonNull(jobId, "jobId");
@@ -21,8 +24,12 @@ public record CancelWorkerAttemptCommand(
         region = requireText(region, "region");
         fencingToken = requireText(fencingToken, "fencingToken");
         reason = requireText(reason, "reason");
+        Objects.requireNonNull(issuedAt, "issuedAt");
         if (assignmentGeneration < 1) {
             throw new IllegalArgumentException("assignmentGeneration must be positive.");
+        }
+        if (attemptNumber < 1) {
+            throw new IllegalArgumentException("attemptNumber must be positive.");
         }
     }
 
