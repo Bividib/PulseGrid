@@ -38,17 +38,20 @@ public class GlobalSchedulerStore implements GlobalSchedulerRepository {
     private final JsonbMapper jsonbMapper;
     private final SqlLoader sqlLoader;
     private final Clock clock;
+    private final GlobalSchedulerProperties properties;
 
     public GlobalSchedulerStore(
             NamedParameterJdbcTemplate jdbcTemplate,
             JsonbMapper jsonbMapper,
             SqlLoader sqlLoader,
-            Clock clock
+            Clock clock,
+            GlobalSchedulerProperties properties
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.jsonbMapper = jsonbMapper;
         this.sqlLoader = sqlLoader;
         this.clock = clock;
+        this.properties = properties;
     }
 
     @Override
@@ -183,12 +186,20 @@ public class GlobalSchedulerStore implements GlobalSchedulerRepository {
                 resultSet.getString("name"),
                 resultSet.getString("region"),
                 ClusterStatus.valueOf(resultSet.getString("status")),
-                lastCapacityReportAt != null && capacitySnapshot != null,
+                capacityFresh(lastCapacityReportAt, capacitySnapshot),
                 availableResources(resultSet, capacitySnapshot),
                 resultSet.getInt("queue_depth"),
                 jsonbMapper.readStringMap(resultSet.getString("tags")),
                 lastCapacityReportAt
         );
+    }
+
+    private boolean capacityFresh(Instant lastCapacityReportAt, String capacitySnapshot) {
+        if (lastCapacityReportAt == null || capacitySnapshot == null || capacitySnapshot.isBlank()) {
+            return false;
+        }
+        Instant staleBefore = clock.instant().minusSeconds(properties.getClusterCapacityTtlSeconds());
+        return !lastCapacityReportAt.isBefore(staleBefore);
     }
 
     private ResourceProfile availableResources(ResultSet resultSet, String capacitySnapshot) throws SQLException {

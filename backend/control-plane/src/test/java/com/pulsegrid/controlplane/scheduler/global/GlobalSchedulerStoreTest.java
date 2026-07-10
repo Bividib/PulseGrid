@@ -48,11 +48,13 @@ class GlobalSchedulerStoreTest {
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private final JsonbMapper jsonbMapper = new JsonbMapper(objectMapper);
     private final SqlLoader sqlLoader = new SqlLoader(new DefaultResourceLoader());
+    private final GlobalSchedulerProperties properties = schedulerProperties();
     private final GlobalSchedulerStore store = new GlobalSchedulerStore(
             jdbcTemplate,
             jsonbMapper,
             sqlLoader,
-            Clock.fixed(NOW, ZoneOffset.UTC)
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            properties
     );
 
     @Test
@@ -99,6 +101,21 @@ class GlobalSchedulerStoreTest {
         assertThat(envelope.payload().environment()).containsEntry("MODE", "test");
     }
 
+    @Test
+    void findCandidateClustersExpiresStaleCapacitySnapshots() throws Exception {
+        when(jdbcTemplate.query(contains("FROM clusters"), any(SqlParameterSource.class), any(RowMapper.class)))
+                .thenAnswer(invocation -> {
+                    @SuppressWarnings("unchecked")
+                    RowMapper<Object> mapper = invocation.getArgument(2);
+                    return java.util.List.of(mapper.mapRow(clusterRow(NOW.minusSeconds(31)), 0));
+                });
+
+        var clusters = store.findCandidateClusters();
+
+        assertThat(clusters).singleElement()
+                .satisfies(cluster -> assertThat(cluster.capacityFresh()).isFalse());
+    }
+
     @SuppressWarnings({"rawtypes", "unchecked"})
     private void stubRouteDetails() throws Exception {
         when(jdbcTemplate.queryForObject(contains("SELECT s.image"), any(SqlParameterSource.class), any(RowMapper.class)))
@@ -136,5 +153,30 @@ class GlobalSchedulerStoreTest {
                 ResourceProfile.of(1, 512, null),
                 Map.of("project", "demo")
         );
+    }
+
+    private ResultSet clusterRow(Instant lastCapacityReportAt) throws Exception {
+        ResultSet resultSet = mock(ResultSet.class);
+        when(resultSet.getObject("id", UUID.class)).thenReturn(CLUSTER_ID);
+        when(resultSet.getString("name")).thenReturn("Europe Local Cluster");
+        when(resultSet.getString("region")).thenReturn("eu");
+        when(resultSet.getString("status")).thenReturn("HEALTHY");
+        when(resultSet.getTimestamp("last_capacity_report_at")).thenReturn(java.sql.Timestamp.from(lastCapacityReportAt));
+        when(resultSet.getString("capacity_snapshot")).thenReturn("""
+                {
+                  "available_cpu": 2,
+                  "available_memory_mb": 2048,
+                  "available_vram_mb": null
+                }
+                """);
+        when(resultSet.getInt("queue_depth")).thenReturn(0);
+        when(resultSet.getString("tags")).thenReturn("{}");
+        return resultSet;
+    }
+
+    private GlobalSchedulerProperties schedulerProperties() {
+        GlobalSchedulerProperties value = new GlobalSchedulerProperties();
+        value.setClusterCapacityTtlSeconds(30);
+        return value;
     }
 }

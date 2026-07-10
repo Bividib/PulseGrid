@@ -42,7 +42,7 @@ public record WorkerSnapshot(
                 worker.totalMemoryMb(),
                 worker.totalVramMb(),
                 null,
-                Map.copyOf(worker.tags()),
+                copyTags(worker.tags()),
                 null,
                 null
         );
@@ -64,10 +64,14 @@ public record WorkerSnapshot(
                 snapshot.availableMemoryMb(),
                 snapshot.availableVramMb(),
                 snapshot.runningAttemptId(),
-                Map.copyOf(snapshot.tags()),
+                copyTags(snapshot.tags()),
                 snapshot.observedAt(),
                 snapshot.receivedAt()
         );
+    }
+
+    private static Map<String, String> copyTags(Map<String, String> tags) {
+        return Map.copyOf(tags == null ? Map.of() : tags);
     }
 
     public ResourceProfile totalResources() {

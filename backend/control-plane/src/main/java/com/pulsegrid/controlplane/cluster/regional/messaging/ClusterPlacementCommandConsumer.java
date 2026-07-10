@@ -1,4 +1,5 @@
 package com.pulsegrid.controlplane.cluster.regional.messaging;
+
 import org.springframework.jms.annotation.JmsListener;
 import org.springframework.stereotype.Component;
 
@@ -9,6 +10,7 @@ import com.pulsegrid.common.messaging.QueueNames;
 import com.pulsegrid.common.messaging.commands.PlaceAttemptCommand;
 import com.pulsegrid.controlplane.cluster.regional.RegionalClusterManager;
 import com.pulsegrid.controlplane.cluster.regional.RegionalPlacementResult;
+import com.pulsegrid.controlplane.cluster.regional.RegionalPlacementStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -42,5 +44,16 @@ public class ClusterPlacementCommandConsumer {
         envelope.requireType(MessageTypes.PLACE_ATTEMPT);
         RegionalPlacementResult result = regionalClusterManager.handlePlaceAttempt(envelope.payload());
         log.debug("Processed cluster placement command {} with result {}.", envelope.eventId(), result);
+        if (shouldRetry(result.status())) {
+            throw new IllegalStateException(
+                    "Regional placement command " + envelope.eventId() + " was not assigned: " + result
+            );
+        }
+    }
+
+    private boolean shouldRetry(RegionalPlacementStatus status) {
+        return status == RegionalPlacementStatus.NO_ELIGIBLE_WORKER
+                || status == RegionalPlacementStatus.WORKER_NOT_AVAILABLE
+                || status == RegionalPlacementStatus.INSUFFICIENT_CAPACITY;
     }
 }
