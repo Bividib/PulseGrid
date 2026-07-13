@@ -2,13 +2,11 @@ package com.pulsegrid.controlplane.cluster.placement;
 
 import com.pulsegrid.common.domain.WorkerStatus;
 import com.pulsegrid.controlplane.cluster.registry.WorkerSnapshot;
-import org.springframework.stereotype.Component;
 
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
-@Component
 public final class LeastLoadedWorkerPolicy implements LocalPlacementPolicy {
     @Override
     public Optional<WorkerChoice> chooseWorker(WorkerPlacementRequest request, List<WorkerSnapshot> candidateWorkers) {

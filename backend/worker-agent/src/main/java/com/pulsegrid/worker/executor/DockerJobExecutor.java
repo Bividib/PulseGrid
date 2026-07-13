@@ -7,7 +7,9 @@ import com.github.dockerjava.api.model.Frame;
 import com.github.dockerjava.api.model.HostConfig;
 import com.github.dockerjava.core.command.WaitContainerResultCallback;
 import com.pulsegrid.common.messaging.commands.RunAttemptCommand;
+import com.pulsegrid.common.security.AllowedImagePolicy;
 import com.pulsegrid.worker.artifacts.AttemptArtifactPaths;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -27,14 +29,20 @@ import java.util.concurrent.TimeoutException;
 public class DockerJobExecutor implements JobExecutor {
     private final DockerClient dockerClient;
     private final Clock clock;
+    private final AllowedImagePolicy imagePolicy;
 
-    public DockerJobExecutor(DockerClient dockerClient, Clock clock) {
+    public DockerJobExecutor(DockerClient dockerClient, Clock clock,
+            @Value("${pulsegrid.execution.allowed-image-patterns:}") String allowedImages) {
         this.dockerClient = dockerClient;
         this.clock = clock;
+        this.imagePolicy = new AllowedImagePolicy(allowedImages);
     }
 
     @Override
     public ExecutionHandle start(RunAttemptCommand command, AttemptArtifactPaths artifactPaths) {
+        if (!imagePolicy.allows(command.image())) {
+            throw new IllegalArgumentException("Image is not allowed by worker execution policy.");
+        }
         pullImage(command.image());
         CreateContainerResponse container = dockerClient.createContainerCmd(command.image())
                 .withCmd("sh", "-lc", command.command())
@@ -59,21 +67,27 @@ public class DockerJobExecutor implements JobExecutor {
             }
         });
 
+        ExecutionResult result;
         try {
             Integer status = exitCode.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
-            copyLogs(handle);
-            removeContainer(handle);
-            return status == 0
+            result = status == 0
                     ? ExecutionResult.succeeded(clock.instant())
                     : ExecutionResult.failed(status, "Container exited with status " + status + ".", clock.instant());
         } catch (TimeoutException ex) {
+            exitCode.cancel(true);
             cancel(handle);
-            copyLogs(handle);
-            removeContainer(handle);
-            return ExecutionResult.failed(124, "Attempt exceeded timeout of " + timeout.toSeconds() + " seconds.", clock.instant());
+            result = ExecutionResult.failed(124, "Attempt exceeded timeout of " + timeout.toSeconds() + " seconds.", clock.instant());
         } catch (Exception ex) {
-            return ExecutionResult.failed(1, "Docker execution failed: " + ex.getMessage(), clock.instant());
+            result = ExecutionResult.failed(1, "Docker execution failed safely.", clock.instant());
         }
+        try {
+            copyLogs(handle);
+        } catch (RuntimeException ex) {
+            if (result.succeeded()) result = ExecutionResult.failed(1, "Container logs could not be captured.", clock.instant());
+        } finally {
+            removeContainer(handle);
+        }
+        return result;
     }
 
     @Override

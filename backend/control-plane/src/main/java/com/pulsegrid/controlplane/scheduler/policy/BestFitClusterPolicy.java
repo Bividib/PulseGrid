@@ -1,13 +1,11 @@
 package com.pulsegrid.controlplane.scheduler.policy;
 
 import com.pulsegrid.common.domain.ClusterStatus;
-import org.springframework.stereotype.Component;
 
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
-@Component
 public final class BestFitClusterPolicy implements GlobalClusterSelectionPolicy {
 
     @Override

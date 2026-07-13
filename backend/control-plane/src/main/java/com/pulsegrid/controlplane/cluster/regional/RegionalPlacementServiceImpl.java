@@ -10,6 +10,7 @@ import com.pulsegrid.controlplane.cluster.placement.WorkerPlacementRequest;
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistry;
 import com.pulsegrid.controlplane.cluster.registry.WorkerSnapshot;
 import com.pulsegrid.controlplane.cluster.resource.ResourceManager;
+import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -27,6 +28,7 @@ public class RegionalPlacementServiceImpl implements RegionalPlacementService {
     private final RegionalPlacementRepository regionalPlacementRepository;
     private final AttemptLifecycleRepository attemptLifecycleRepository;
     private final Clock clock;
+    private final PulseGridTransitionMetrics metrics;
 
     public RegionalPlacementServiceImpl(
             WorkerRegistry workerRegistry,
@@ -34,7 +36,8 @@ public class RegionalPlacementServiceImpl implements RegionalPlacementService {
             LocalPlacementPolicy localPlacementPolicy,
             RegionalPlacementRepository regionalPlacementRepository,
             AttemptLifecycleRepository attemptLifecycleRepository,
-            Clock clock
+            Clock clock,
+            PulseGridTransitionMetrics metrics
     ) {
         this.workerRegistry = workerRegistry;
         this.resourceManager = resourceManager;
@@ -42,6 +45,7 @@ public class RegionalPlacementServiceImpl implements RegionalPlacementService {
         this.regionalPlacementRepository = regionalPlacementRepository;
         this.attemptLifecycleRepository = attemptLifecycleRepository;
         this.clock = clock;
+        this.metrics = metrics;
     }
 
     @Override
@@ -63,6 +67,7 @@ public class RegionalPlacementServiceImpl implements RegionalPlacementService {
             }
 
             RegionalPlacementResult result = regionalPlacementRepository.assign(request, chosenWorker.get());
+            metrics.placementCompleted(result.status());
             if (result.assigned()) {
                 return result;
             }
@@ -85,6 +90,9 @@ public class RegionalPlacementServiceImpl implements RegionalPlacementService {
         RegionalPlacementResult result = lastWorkerRejection == null
                 ? noEligibleWorker(request)
                 : lastWorkerRejection;
+        if (lastWorkerRejection == null) {
+            metrics.placementCompleted(result.status());
+        }
         log.info("Regional placement skipped: {}", result);
         recordPlacementRejected(request, result, clock.instant());
         return result;

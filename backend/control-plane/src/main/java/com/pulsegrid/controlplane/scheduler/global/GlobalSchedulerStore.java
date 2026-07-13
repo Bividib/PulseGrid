@@ -67,6 +67,7 @@ public class GlobalSchedulerStore implements GlobalSchedulerRepository {
                         instant(resultSet.getTimestamp("next_retry_at")),
                         resultSet.getInt("priority"),
                         resultSet.getObject("estimated_runtime_seconds", Integer.class),
+                        instant(resultSet.getTimestamp("deadline_at")),
                         new RegionConstraint(
                                 RegionMode.valueOf(resultSet.getString("region_mode")),
                                 resultSet.getString("preferred_region")
@@ -191,12 +192,17 @@ public class GlobalSchedulerStore implements GlobalSchedulerRepository {
                 ResourceProfile.of(
                         resultSet.getInt("worker_available_cpu"),
                         resultSet.getInt("worker_available_memory_mb"),
-                        resultSet.getObject("worker_available_vram_mb", Integer.class)
+                        nullableInteger(resultSet, "worker_available_vram_mb")
                 ),
                 resultSet.getInt("queue_depth"),
                 jsonbMapper.readStringMap(resultSet.getString("tags")),
                 lastCapacityReportAt
         );
+    }
+
+    private Integer nullableInteger(ResultSet resultSet, String column) throws SQLException {
+        Number value = (Number) resultSet.getObject(column);
+        return value == null ? null : value.intValue();
     }
 
     private boolean capacityFresh(Instant lastCapacityReportAt, String capacitySnapshot) {

@@ -8,16 +8,16 @@ SELECT
     c.region,
     a.worker_id,
     w.name AS worker_name,
-    a.lease_expires_at,
     a.started_at,
     a.finished_at,
     a.exit_code,
-    a.failure_reason,
     a.stdout_path,
     a.stderr_path,
     a.artifact_dir
 FROM job_attempts a
+JOIN jobs j ON j.id = a.job_id
+JOIN job_submissions s ON s.id = j.submission_id
 LEFT JOIN clusters c ON c.id = a.cluster_id
 LEFT JOIN workers w ON w.id = a.worker_id
-WHERE a.job_id = :jobId
+WHERE a.job_id = :jobId AND s.user_id = :userId
 ORDER BY a.attempt_number

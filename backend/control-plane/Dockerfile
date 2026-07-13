@@ -1,7 +1,8 @@
 FROM maven:3.9.11-eclipse-temurin-21 AS build
 WORKDIR /workspace/backend
 COPY backend .
-RUN mvn -pl control-plane -am package -DskipTests
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn -pl control-plane -am package -DskipTests
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app

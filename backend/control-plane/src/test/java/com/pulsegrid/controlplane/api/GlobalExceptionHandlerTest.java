@@ -23,8 +23,8 @@ class GlobalExceptionHandlerTest {
 
         assertThat(response.getStatusCode().value()).isEqualTo(400);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().error()).isEqualTo("INVALID_JOB_SUBMISSION");
-        assertThat(response.getBody().fields())
+        assertThat(response.getBody().code()).isEqualTo("job.invalid_submission");
+        assertThat(response.getBody().fieldErrors())
                 .containsEntry("preferredRegion", "Unknown cluster region.")
                 .containsEntry("requestedMemoryMb", "Memory request is too large.");
     }
@@ -35,7 +35,7 @@ class GlobalExceptionHandlerTest {
 
         assertThat(response.getStatusCode().value()).isEqualTo(400);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().error()).isEqualTo("MALFORMED_REQUEST");
+        assertThat(response.getBody().code()).isEqualTo("request.malformed");
     }
 
     @Test
@@ -44,7 +44,7 @@ class GlobalExceptionHandlerTest {
 
         assertThat(response.getStatusCode().value()).isEqualTo(400);
         assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().error()).isEqualTo("INVALID_REQUEST");
+        assertThat(response.getBody().code()).isEqualTo("request.invalid");
         assertThat(response.getBody().message()).isEqualTo("Log stream must be stdout or stderr.");
     }
 }

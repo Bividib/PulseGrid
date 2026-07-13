@@ -4,9 +4,9 @@ import java.util.List;
 import java.util.UUID;
 
 public interface JobRuntimeReader {
-    List<JobAttemptView> listAttempts(UUID jobId);
+    List<JobAttemptView> listAttempts(UUID userId, UUID jobId);
 
-    List<JobEventView> listEvents(UUID jobId);
+    List<JobEventView> listEvents(UUID userId, UUID jobId);
 
-    JobLogTail tailLog(UUID jobId, UUID attemptId, String stream, int maxLines);
+    JobLogTail tailLog(UUID userId, UUID jobId, UUID attemptId, String stream, int maxLines);
 }

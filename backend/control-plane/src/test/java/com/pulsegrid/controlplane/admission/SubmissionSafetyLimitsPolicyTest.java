@@ -28,7 +28,6 @@ class SubmissionSafetyLimitsPolicyTest {
 
     private JobSubmissionRequest requestWithLimits(int timeoutSeconds, int maxRetries) {
         return new JobSubmissionRequest(
-                null,
                 "Test",
                 "python:3.11",
                 "python test.py",

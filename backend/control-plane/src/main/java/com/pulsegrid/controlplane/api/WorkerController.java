@@ -5,6 +5,8 @@ import com.pulsegrid.controlplane.cluster.registry.WorkerView;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.PathVariable;
+import java.util.UUID;
 
 import java.util.Collection;
 
@@ -20,6 +22,10 @@ public class WorkerController {
     @GetMapping
     public Collection<WorkerView> list() {
         return workerRegistry.list();
+    }
+    @GetMapping("/{workerId}") public WorkerView get(@PathVariable UUID workerId) {
+        try { return workerRegistry.view(workerId); }
+        catch (IllegalArgumentException ex) { throw new java.util.NoSuchElementException("Worker "+workerId+" was not found."); }
     }
 }
 

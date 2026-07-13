@@ -56,6 +56,7 @@ public class JdbcJobEventProjectionRepository implements JobEventProjectionRepos
 
     private JobEventProjectionRow row(ResultSet resultSet) throws SQLException {
         return new JobEventProjectionRow(
+                resultSet.getObject("owner_id", UUID.class),
                 resultSet.getObject("event_id", UUID.class),
                 resultSet.getString("event_type"),
                 resultSet.getObject("job_id", UUID.class),

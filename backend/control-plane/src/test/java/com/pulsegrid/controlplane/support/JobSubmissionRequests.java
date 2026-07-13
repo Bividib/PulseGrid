@@ -16,7 +16,6 @@ public final class JobSubmissionRequests {
 
     public static JobSubmissionRequest valid(Instant scheduledFor) {
         return new JobSubmissionRequest(
-                null,
                 "Example research job",
                 "python:3.11",
                 "python -c \"print('hello')\"",

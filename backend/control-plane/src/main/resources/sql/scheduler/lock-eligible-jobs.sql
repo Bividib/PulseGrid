@@ -1,6 +1,6 @@
 SELECT
     j.id, j.submission_id, j.status, COALESCE(j.queued_at, s.scheduled_for) AS queued_at, j.next_retry_at,
-    s.priority, s.estimated_runtime_seconds, s.preferred_region, s.region_mode, s.scheduled_for,
+    s.priority, s.estimated_runtime_seconds, s.deadline_at, s.preferred_region, s.region_mode, s.scheduled_for,
     s.requested_cpu, s.requested_memory_mb, s.requested_vram_mb, s.tags::text
 FROM jobs j
 JOIN job_submissions s ON s.id = j.submission_id

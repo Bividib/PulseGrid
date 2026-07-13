@@ -12,6 +12,7 @@ import com.pulsegrid.controlplane.cluster.registry.WorkerRegistry;
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistryUpdate;
 import com.pulsegrid.controlplane.cluster.registry.WorkerStatusWriter;
 import org.springframework.stereotype.Service;
+import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
 
 @Service
 public class RegionalClusterManager {
@@ -21,6 +22,7 @@ public class RegionalClusterManager {
     private final RegionalPlacementService regionalPlacementService;
     private final AttemptLifecycleRepository attemptLifecycleRepository;
     private final RegionalCancellationRepository regionalCancellationRepository;
+    private final PulseGridTransitionMetrics metrics;
 
     public RegionalClusterManager(
             WorkerRegistry workerRegistry,
@@ -28,7 +30,8 @@ public class RegionalClusterManager {
             ClusterCapacityReporter clusterCapacityReporter,
             RegionalPlacementService regionalPlacementService,
             AttemptLifecycleRepository attemptLifecycleRepository,
-            RegionalCancellationRepository regionalCancellationRepository
+            RegionalCancellationRepository regionalCancellationRepository,
+            PulseGridTransitionMetrics metrics
     ) {
         this.workerRegistry = workerRegistry;
         this.workerStatusWriter = workerStatusWriter;
@@ -36,6 +39,7 @@ public class RegionalClusterManager {
         this.regionalPlacementService = regionalPlacementService;
         this.attemptLifecycleRepository = attemptLifecycleRepository;
         this.regionalCancellationRepository = regionalCancellationRepository;
+        this.metrics = metrics;
     }
 
     public void handleHeartbeat(WorkerHeartbeatEvent heartbeat) {
@@ -55,18 +59,26 @@ public class RegionalClusterManager {
     }
 
     public AttemptLifecycleResult handleAttemptStarted(AttemptStartedEvent event) {
-        return attemptLifecycleRepository.recordStarted(event);
+        AttemptLifecycleResult result = attemptLifecycleRepository.recordStarted(event);
+        metrics.attemptStarted(result);
+        return result;
     }
 
     public AttemptLifecycleResult handleAttemptCompleted(AttemptCompletedEvent event) {
-        return attemptLifecycleRepository.recordCompleted(event);
+        AttemptLifecycleResult result = attemptLifecycleRepository.recordCompleted(event);
+        metrics.attemptCompleted(result);
+        return result;
     }
 
     public AttemptLifecycleResult handleAttemptFailed(AttemptFailedEvent event) {
-        return attemptLifecycleRepository.recordFailed(event);
+        AttemptLifecycleResult result = attemptLifecycleRepository.recordFailed(event);
+        metrics.attemptFailed(result);
+        return result;
     }
 
     public AttemptLifecycleResult handleAttemptCancelled(AttemptCancelledEvent event) {
-        return attemptLifecycleRepository.recordCancelled(event);
+        AttemptLifecycleResult result = attemptLifecycleRepository.recordCancelled(event);
+        metrics.attemptCancelled(result);
+        return result;
     }
 }

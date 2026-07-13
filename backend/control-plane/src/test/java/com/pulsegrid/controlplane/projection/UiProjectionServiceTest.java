@@ -9,7 +9,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class UiProjectionServiceTest {
-    private final UiProjectionService service = new UiProjectionService();
+    private final UiProjectionService service = new UiProjectionService(new PublicPayloadSanitizer());
 
     @Test
     void removesInternalAssignmentFieldsFromUiPayload() {
@@ -18,6 +18,7 @@ class UiProjectionServiceTest {
         UUID attemptId = UUID.fromString("40000000-0000-0000-0000-000000000001");
 
         UiJobEvent event = service.toUiEvent(new JobEventProjectionRow(
+                UUID.randomUUID(),
                 eventId,
                 "attempt.assigned",
                 jobId,
@@ -40,8 +41,9 @@ class UiProjectionServiceTest {
     }
 
     @Test
-    void usesFailureReasonAsHumanMessageWhenAvailable() {
+    void doesNotExposeRawFailureReasonAsHumanMessage() {
         UiJobEvent event = service.toUiEvent(new JobEventProjectionRow(
+                UUID.randomUUID(),
                 UUID.randomUUID(),
                 "attempt.failed",
                 UUID.randomUUID(),
@@ -53,6 +55,7 @@ class UiProjectionServiceTest {
                 Instant.parse("2026-06-20T12:00:00Z")
         ));
 
-        assertThat(event.message()).isEqualTo("Container exited with code 2.");
+        assertThat(event.message()).isEqualTo("Attempt failed.");
+        assertThat(event.payload()).doesNotContainKey("failureReason");
     }
 }

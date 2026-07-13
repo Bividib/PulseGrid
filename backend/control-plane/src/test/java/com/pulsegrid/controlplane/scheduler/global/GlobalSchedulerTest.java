@@ -9,6 +9,7 @@ import com.pulsegrid.controlplane.scheduler.policy.ClusterChoice;
 import com.pulsegrid.controlplane.scheduler.policy.GlobalClusterSelectionPolicy;
 import com.pulsegrid.controlplane.scheduler.policy.GlobalJobSelectionPolicy;
 import com.pulsegrid.controlplane.scheduler.policy.JobCandidate;
+import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -27,10 +28,12 @@ class GlobalSchedulerTest {
     private final GlobalSchedulerRepository schedulerStore = mock(GlobalSchedulerRepository.class);
     private final GlobalJobSelectionPolicy jobSelectionPolicy = mock(GlobalJobSelectionPolicy.class);
     private final GlobalClusterSelectionPolicy clusterSelectionPolicy = mock(GlobalClusterSelectionPolicy.class);
+    private final PulseGridTransitionMetrics metrics = mock(PulseGridTransitionMetrics.class);
     private final GlobalScheduler scheduler = new GlobalScheduler(
             schedulerStore,
             jobSelectionPolicy,
-            clusterSelectionPolicy
+            clusterSelectionPolicy,
+            metrics
     );
 
     @Test

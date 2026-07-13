@@ -5,6 +5,7 @@ x-worker-environment: &worker-environment
   SOLACE_PASSWORD: ${SOLACE_WORKER_PASSWORD:-pulsegrid-worker}
   PULSEGRID_MESSAGING_JMS_ENABLED: "true"
   PULSEGRID_WORKER_ARTIFACT_ROOT: /workspace/data/artifacts
+  PULSEGRID_EXECUTION_ALLOWED_IMAGE_PATTERNS: ${PULSEGRID_EXECUTION_ALLOWED_IMAGE_PATTERNS:-}
 
 x-worker-service: &worker-service
   build:
@@ -112,6 +113,20 @@ services:
       PULSEGRID_MESSAGING_JMS_ENABLED: "true"
       PULSEGRID_OUTBOX_ENABLED: "true"
       PULSEGRID_ARTIFACTS_ROOT: /workspace/data/artifacts
+      PULSEGRID_REGISTRATION_ENABLED: ${PULSEGRID_REGISTRATION_ENABLED:-true}
+      PULSEGRID_SESSION_COOKIE_NAME: ${PULSEGRID_SESSION_COOKIE_NAME:-pulsegrid_session}
+      PULSEGRID_SESSION_TIMEOUT: ${PULSEGRID_SESSION_TIMEOUT:-12h}
+      PULSEGRID_COOKIE_SECURE: ${PULSEGRID_COOKIE_SECURE:-false}
+      PULSEGRID_ALLOWED_ORIGINS: ${PULSEGRID_ALLOWED_ORIGINS:-http://localhost:5173}
+      PULSEGRID_OAUTH_GOOGLE_ENABLED: ${PULSEGRID_OAUTH_GOOGLE_ENABLED:-false}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      PULSEGRID_OAUTH_GITHUB_ENABLED: ${PULSEGRID_OAUTH_GITHUB_ENABLED:-false}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      PULSEGRID_OAUTH_REDIRECT_BASE_URL: ${PULSEGRID_OAUTH_REDIRECT_BASE_URL:-http://localhost:5173}
+      PULSEGRID_EXECUTION_ALLOWED_IMAGE_PATTERNS: ${PULSEGRID_EXECUTION_ALLOWED_IMAGE_PATTERNS:-}
+      PULSEGRID_ACTUATOR_PROMETHEUS_ENABLED: ${PULSEGRID_ACTUATOR_PROMETHEUS_ENABLED:-false}
     ports:
       - "${CONTROL_PLANE_PORT:-8080}:8080"
     volumes:
@@ -175,10 +190,13 @@ services:
   frontend:
     image: node:24-alpine
     working_dir: /app
-    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
     restart: unless-stopped
+    environment:
+      VITE_BACKEND_URL: http://control-plane:8080
     volumes:
       - ./frontend:/app
+      - frontend-node-modules:/app/node_modules
     ports:
       - "${FRONTEND_PORT:-5173}:5173"
     depends_on:
@@ -189,3 +207,4 @@ volumes:
   postgres-data:
   solace-data:
   worker-artifacts:
+  frontend-node-modules:

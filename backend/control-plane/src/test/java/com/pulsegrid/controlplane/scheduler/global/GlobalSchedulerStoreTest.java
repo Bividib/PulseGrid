@@ -173,7 +173,7 @@ class GlobalSchedulerStoreTest {
                 """);
         when(resultSet.getInt("worker_available_cpu")).thenReturn(2);
         when(resultSet.getInt("worker_available_memory_mb")).thenReturn(2048);
-        when(resultSet.getObject("worker_available_vram_mb", Integer.class)).thenReturn(null);
+        when(resultSet.getObject("worker_available_vram_mb")).thenReturn(null);
         when(resultSet.getInt("queue_depth")).thenReturn(0);
         when(resultSet.getString("tags")).thenReturn("{}");
         return resultSet;

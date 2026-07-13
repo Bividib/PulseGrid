@@ -16,10 +16,16 @@ public record JobCandidate(
         Instant nextRetryAt,
         int priority,
         Integer estimatedRuntimeSeconds,
+        Instant deadlineAt,
         RegionConstraint regionConstraint,
         ResourceProfile resources,
         Map<String, String> tags
 ) {
+    public JobCandidate(UUID jobId, UUID submissionId, JobStatus status, Instant queuedAt, Instant nextRetryAt,
+            int priority, Integer estimatedRuntimeSeconds, RegionConstraint regionConstraint, ResourceProfile resources,
+            Map<String,String> tags) {
+        this(jobId,submissionId,status,queuedAt,nextRetryAt,priority,estimatedRuntimeSeconds,null,regionConstraint,resources,tags);
+    }
     public JobCandidate {
         if (regionConstraint == null) {
             throw new IllegalArgumentException("regionConstraint must not be null.");

@@ -21,7 +21,7 @@ public record WorkerView(
         int availableCpu,
         int availableMemoryMb,
         Integer availableVramMb,
-        String runningAttemptId,
+        boolean busy,
         Map<String, String> tags,
         Instant observedAt,
         Instant receivedAt

@@ -8,6 +8,7 @@ import com.pulsegrid.common.events.AttemptFailedEvent;
 import com.pulsegrid.common.events.AttemptStartedEvent;
 import com.pulsegrid.controlplane.persistence.JsonbMapper;
 import com.pulsegrid.controlplane.persistence.SqlLoader;
+import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.core.io.DefaultResourceLoader;
@@ -39,11 +40,13 @@ class JdbcAttemptLifecycleRepositoryTest {
     private static final Instant NOW = Instant.parse("2026-06-20T12:00:00Z");
 
     private final NamedParameterJdbcTemplate jdbcTemplate = mock(NamedParameterJdbcTemplate.class);
+    private final PulseGridTransitionMetrics metrics = mock(PulseGridTransitionMetrics.class);
     private final JdbcAttemptLifecycleRepository repository = new JdbcAttemptLifecycleRepository(
             jdbcTemplate,
             new JsonbMapper(new ObjectMapper().findAndRegisterModules()),
             new SqlLoader(new DefaultResourceLoader()),
-            nextRetryCount -> Duration.ofSeconds(10)
+            nextRetryCount -> Duration.ofSeconds(10),
+            metrics
     );
 
     @Test
@@ -57,7 +60,8 @@ class JdbcAttemptLifecycleRepositoryTest {
         ArgumentCaptor<SqlParameterSource> updates = ArgumentCaptor.forClass(SqlParameterSource.class);
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(jdbcTemplate, times(3)).update(sql.capture(), updates.capture());
-        assertThat(sql.getAllValues().get(0)).contains("lease_expires_at = :startedAt + (s.timeout_seconds * INTERVAL '1 second')");
+        assertThat(sql.getAllValues().get(0)).contains(
+                "lease_expires_at = CAST(:startedAt AS timestamptz) + (s.timeout_seconds * INTERVAL '1 second')");
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(0)).getValue("status")).isEqualTo("RUNNING");
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(1)).getValue("status")).isEqualTo("RUNNING");
     }

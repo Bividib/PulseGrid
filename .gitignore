@@ -18,6 +18,8 @@ logs/
 
 # Environment
 .env
+*.pem
+*.key
 
 # IDE
 .idea/

@@ -6,6 +6,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.jms.core.MessagePostProcessor;
+import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
 
 import java.util.List;
 import java.util.UUID;
@@ -23,7 +24,8 @@ class OutboxPublisherTest {
     private final OutboxMessageStore outboxStore = mock(OutboxMessageStore.class);
     private final ObjectProvider<JmsTemplate> templateProvider = mock(ObjectProvider.class);
     private final JmsTemplate jmsTemplate = mock(JmsTemplate.class);
-    private final OutboxPublisher publisher = new OutboxPublisher(outboxStore, templateProvider);
+    private final PulseGridTransitionMetrics metrics = mock(PulseGridTransitionMetrics.class);
+    private final OutboxPublisher publisher = new OutboxPublisher(outboxStore, templateProvider, metrics);
 
     @Test
     void successfulPublishAddsIdentityHeadersAndMarksMessagePublished() throws Exception {

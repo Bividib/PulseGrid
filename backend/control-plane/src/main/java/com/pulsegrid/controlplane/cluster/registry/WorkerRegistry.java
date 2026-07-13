@@ -110,6 +110,14 @@ public class WorkerRegistry {
                 .toList();
     }
 
+    public List<WorkerView> listForCluster(UUID clusterId) {
+        Instant now=clock.instant();
+        return workers.values().stream().filter(worker->worker.clusterId().equals(clusterId)).map(worker->view(worker,now))
+                .sorted(Comparator.comparing(WorkerView::workerName)).toList();
+    }
+
+    public WorkerView view(UUID workerId) { return view(get(workerId),clock.instant()); }
+
     public List<WorkerSnapshot> liveSnapshotsForCluster(UUID clusterId) {
         Instant now = clock.instant();
         return workers.values().stream()
@@ -143,7 +151,7 @@ public class WorkerRegistry {
                 snapshot.availableCpu(),
                 snapshot.availableMemoryMb(),
                 snapshot.availableVramMb(),
-                snapshot.runningAttemptId(),
+                snapshot.runningAttemptId() != null,
                 snapshot.tags(),
                 snapshot.observedAt(),
                 snapshot.receivedAt()

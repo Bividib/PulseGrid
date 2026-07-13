@@ -5,6 +5,8 @@ import com.pulsegrid.common.messaging.commands.RunAttemptCommand;
 import com.pulsegrid.worker.artifacts.ArtifactStore;
 import com.pulsegrid.worker.artifacts.AttemptArtifactPaths;
 import com.pulsegrid.worker.events.AttemptLifecyclePublisher;
+import com.pulsegrid.worker.observability.WorkerExecutionMetrics;
+import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -32,6 +34,7 @@ public class WorkerRunCommandService {
     private final AttemptLifecyclePublisher lifecyclePublisher;
     private final TaskExecutor taskExecutor;
     private final Clock clock;
+    private final WorkerExecutionMetrics metrics;
     private final ConcurrentMap<UUID, ActiveExecution> executions = new ConcurrentHashMap<>();
     private final Map<UUID, ExecutionFingerprint> terminalExecutions = Collections.synchronizedMap(
             new LinkedHashMap<>(128, 0.75f, true) {
@@ -48,13 +51,15 @@ public class WorkerRunCommandService {
             AttemptLifecyclePublisher lifecyclePublisher,
             @Qualifier("applicationTaskExecutor")
             TaskExecutor taskExecutor,
-            Clock clock
+            Clock clock,
+            WorkerExecutionMetrics metrics
     ) {
         this.jobExecutor = jobExecutor;
         this.artifactStore = artifactStore;
         this.lifecyclePublisher = lifecyclePublisher;
         this.taskExecutor = taskExecutor;
         this.clock = clock;
+        this.metrics = metrics;
     }
 
     public void accept(RunAttemptCommand command) {
@@ -96,6 +101,8 @@ public class WorkerRunCommandService {
 
     private void run(ActiveExecution execution) {
         RunAttemptCommand command = execution.command();
+        Timer.Sample executionTimer = metrics.executionStarted();
+        String metricResult = "start_failed";
         AttemptArtifactPaths paths = null;
         ExecutionHandle handle = null;
         try {
@@ -110,6 +117,7 @@ public class WorkerRunCommandService {
 
             ExecutionResult result = jobExecutor.await(handle, Duration.ofSeconds(command.timeoutSeconds()));
             if (execution.cancelRequested()) {
+                metricResult = "cancelled";
                 publishCancelled(
                         command,
                         paths,
@@ -119,6 +127,7 @@ public class WorkerRunCommandService {
                         result.finishedAt()
                 );
             } else if (result.succeeded()) {
+                metricResult = "succeeded";
                 artifactStore.writeTerminalMetadata(
                         command,
                         paths,
@@ -131,6 +140,7 @@ public class WorkerRunCommandService {
                 );
                 lifecyclePublisher.publishCompleted(command, paths, result.finishedAt());
             } else {
+                metricResult = executionResult(result);
                 publishFailure(
                         command,
                         paths,
@@ -142,6 +152,9 @@ public class WorkerRunCommandService {
                 );
             }
         } catch (Exception ex) {
+            metricResult = execution.cancelRequested()
+                    ? "cancelled"
+                    : handle == null ? "start_failed" : "failed";
             if (handle == null) {
                 log.warn("Attempt {} failed before an execution handle was created.", command.attemptId(), ex);
             }
@@ -169,10 +182,19 @@ public class WorkerRunCommandService {
                 }
             }
         } finally {
+            metrics.executionFinished(executionTimer, metricResult);
             execution.markTerminal();
             terminalExecutions.put(command.attemptId(), ExecutionFingerprint.from(command));
             executions.remove(command.attemptId(), execution);
         }
+    }
+
+    private String executionResult(ExecutionResult result) {
+        String reason = result.failureReason();
+        return Integer.valueOf(124).equals(result.exitCode())
+                || reason != null && reason.toLowerCase(java.util.Locale.ROOT).contains("timeout")
+                ? "timed_out"
+                : "failed";
     }
 
     private void publishFailure(
