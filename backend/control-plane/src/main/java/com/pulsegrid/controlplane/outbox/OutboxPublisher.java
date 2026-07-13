@@ -8,6 +8,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
 
 @Service
 @ConditionalOnProperty(name = "pulsegrid.outbox.enabled", havingValue = "true")
@@ -16,13 +17,16 @@ public class OutboxPublisher {
 
     private final OutboxMessageStore outboxStore;
     private final ObjectProvider<JmsTemplate> jmsTemplateProvider;
+    private final PulseGridTransitionMetrics metrics;
 
     public OutboxPublisher(
             OutboxMessageStore outboxStore,
-            @Qualifier("topicJmsTemplate") ObjectProvider<JmsTemplate> jmsTemplateProvider
+            @Qualifier("topicJmsTemplate") ObjectProvider<JmsTemplate> jmsTemplateProvider,
+            PulseGridTransitionMetrics metrics
     ) {
         this.outboxStore = outboxStore;
         this.jmsTemplateProvider = jmsTemplateProvider;
+        this.metrics = metrics;
     }
 
     @Scheduled(fixedDelayString = "${pulsegrid.outbox.poll-interval-ms:1000}")
@@ -48,6 +52,7 @@ public class OutboxPublisher {
                 return jmsMessage;
             });
             outboxStore.markPublished(message.id());
+            metrics.outboxPublished(message.publishAttempts());
         } catch (RuntimeException ex) {
             log.warn(
                     "Failed to publish outbox message {} to {} on attempt {}.",
@@ -57,6 +62,7 @@ public class OutboxPublisher {
                     ex
             );
             outboxStore.markPublishFailed(message.id(), message.publishAttempts(), ex.getMessage());
+            metrics.outboxPublishFailed(message.publishAttempts());
         }
     }
 }

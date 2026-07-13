@@ -1,0 +1,15 @@
+export const qk = {
+  me: ["auth", "me"] as const,
+  options: ["auth", "options"] as const,
+  jobs: (s: string) => ["jobs", s] as const,
+  job: (id: string) => ["job", id] as const,
+  attempts: (id: string) => ["attempts", id] as const,
+  events: (id: string) => ["events", id] as const,
+  clusters: ["clusters"] as const,
+  cluster: (id: string) => ["cluster", id] as const,
+  workers: ["workers"] as const,
+  worker: (id: string) => ["worker", id] as const,
+  settings: ["settings"] as const,
+  activity: ["activity"] as const,
+  policies: ["policies"] as const,
+};

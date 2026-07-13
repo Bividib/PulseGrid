@@ -2,6 +2,7 @@ package com.pulsegrid.controlplane.cluster.recovery;
 
 import com.pulsegrid.controlplane.cluster.regional.AttemptLifecycleRepository;
 import com.pulsegrid.controlplane.cluster.regional.AttemptLifecycleResult;
+import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -21,10 +22,12 @@ class RecoveryServiceTest {
 
     private final RecoveryRepository recoveryRepository = mock(RecoveryRepository.class);
     private final AttemptLifecycleRepository lifecycleRepository = mock(AttemptLifecycleRepository.class);
+    private final PulseGridTransitionMetrics metrics = mock(PulseGridTransitionMetrics.class);
     private final RecoveryService service = new RecoveryService(
             recoveryRepository,
             lifecycleRepository,
-            Clock.fixed(NOW, ZoneOffset.UTC)
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            metrics
     );
 
     @Test

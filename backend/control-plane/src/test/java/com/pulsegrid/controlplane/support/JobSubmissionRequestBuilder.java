@@ -32,7 +32,6 @@ public class JobSubmissionRequestBuilder {
 
     public JobSubmissionRequest build() {
         return new JobSubmissionRequest(
-                null,
                 "Example research job",
                 "python:3.11",
                 "python -c \"print('hello')\"",

@@ -3,10 +3,13 @@ package com.pulsegrid.controlplane.projection;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsegrid.controlplane.realtime.RealtimeWebSocketHandler;
+import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.time.Instant;
+import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,11 +28,14 @@ class JobEventRealtimePublisherTest {
     private final JobEventProjectionRepository repository = mock(JobEventProjectionRepository.class);
     private final RealtimeWebSocketHandler webSocketHandler = mock(RealtimeWebSocketHandler.class);
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
+    private final PulseGridTransitionMetrics metrics = mock(PulseGridTransitionMetrics.class);
     private final JobEventRealtimePublisher publisher = new JobEventRealtimePublisher(
             repository,
-            new UiProjectionService(),
+            new UiProjectionService(new PublicPayloadSanitizer()),
             webSocketHandler,
-            objectMapper
+            objectMapper,
+            Clock.fixed(Instant.parse("2026-06-20T12:01:00Z"), ZoneOffset.UTC),
+            metrics
     );
 
     @Test
@@ -44,7 +50,7 @@ class JobEventRealtimePublisherTest {
 
         verify(repository).latestCursor();
         verify(repository, never()).findAfter(any(), eq(100));
-        verify(webSocketHandler, never()).broadcast(any());
+        verify(webSocketHandler, never()).sendToUser(any(), any());
     }
 
     @Test
@@ -54,6 +60,7 @@ class JobEventRealtimePublisherTest {
                 Instant.parse("2026-06-20T12:00:00Z")
         );
         JobEventProjectionRow row = new JobEventProjectionRow(
+                UUID.fromString("00000000-0000-0000-0000-000000000001"),
                 UUID.fromString("90000000-0000-0000-0000-000000000002"),
                 "attempt.completed",
                 UUID.fromString("30000000-0000-0000-0000-000000000001"),
@@ -73,7 +80,7 @@ class JobEventRealtimePublisherTest {
         publisher.publishNewEvents();
 
         ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
-        verify(webSocketHandler).broadcast(payload.capture());
+        verify(webSocketHandler).sendToUser(eq(row.ownerId()), payload.capture());
         JsonNode json = objectMapper.readTree(payload.getValue());
         assertThat(json.get("kind").asText()).isEqualTo("job-event");
         assertThat(json.get("eventType").asText()).isEqualTo("attempt.completed");
@@ -90,6 +97,7 @@ class JobEventRealtimePublisherTest {
                 Instant.parse("2026-06-20T12:00:00Z")
         );
         JobEventProjectionRow row = new JobEventProjectionRow(
+                UUID.fromString("00000000-0000-0000-0000-000000000001"),
                 UUID.fromString("90000000-0000-0000-0000-000000000002"),
                 "attempt.failed",
                 UUID.fromString("30000000-0000-0000-0000-000000000001"),
@@ -104,7 +112,7 @@ class JobEventRealtimePublisherTest {
         when(repository.findAfter(cursor, 100)).thenReturn(List.of(row));
         org.mockito.Mockito.doThrow(new IllegalStateException("websocket unavailable"))
                 .when(webSocketHandler)
-                .broadcast(org.mockito.ArgumentMatchers.anyString());
+                .sendToUser(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyString());
 
         publisher.publishNewEvents();
         publisher.publishNewEvents();

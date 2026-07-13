@@ -1,6 +1,8 @@
 # Database Schema
 
-PostgreSQL is initialized by the one-shot `postgres-migrate` Compose service before the control plane starts. Flyway migrations are mounted from:
+Flyway V3 adds user display/profile fields, normalized-email uniqueness, OAuth identity mappings, per-user defaults, and standard Spring Session JDBC tables. V4 adds nullable `job_submissions.deadline_at` plus its partial index. V1 and V2 remain immutable, and seeded legacy jobs remain owned by the passwordless legacy identity.
+
+PostgreSQL is initialized by the one-shot `postgres-migrate` Compose service before the control plane starts. The single executable Flyway migration history lives at:
 
 ```text
 backend/control-plane/src/main/resources/db/migration

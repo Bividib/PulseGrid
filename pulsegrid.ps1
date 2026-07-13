@@ -45,6 +45,64 @@ function Refresh-Path {
     $env:Path = $path
 }
 
+function Read-DotEnv {
+    $values = @{}
+    $path = Join-Path $Root ".env"
+
+    if (-not (Test-Path -LiteralPath $path)) {
+        return $values
+    }
+
+    foreach ($rawLine in Get-Content -LiteralPath $path) {
+        $line = $rawLine.Trim()
+        if (-not $line -or $line.StartsWith("#")) {
+            continue
+        }
+
+        $separator = $line.IndexOf("=")
+        if ($separator -lt 1) {
+            continue
+        }
+
+        $name = $line.Substring(0, $separator).Trim()
+        if ($name -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+            continue
+        }
+
+        $value = $line.Substring($separator + 1).Trim()
+        if ($value.Length -ge 2) {
+            $quotedWithDouble = $value.StartsWith('"') -and $value.EndsWith('"')
+            $quotedWithSingle = $value.StartsWith("'") -and $value.EndsWith("'")
+            if ($quotedWithDouble -or $quotedWithSingle) {
+                $value = $value.Substring(1, $value.Length - 2)
+            }
+        }
+
+        $values[$name] = $value
+    }
+
+    return $values
+}
+
+function Get-ChildEnvironment {
+    param(
+        [hashtable] $DotEnv,
+        [string[]] $Names
+    )
+
+    $values = @{}
+    foreach ($name in $Names) {
+        $processValue = [Environment]::GetEnvironmentVariable($name, "Process")
+        if ($null -ne $processValue) {
+            $values[$name] = $processValue
+        } elseif ($DotEnv.ContainsKey($name)) {
+            $values[$name] = $DotEnv[$name]
+        }
+    }
+
+    return $values
+}
+
 function Require-Command {
     param([string] $Name)
 
@@ -173,7 +231,8 @@ function Start-ManagedProcess {
     param(
         [string] $Name,
         [string] $Command,
-        [string] $WorkingDirectory
+        [string] $WorkingDirectory,
+        [hashtable] $Environment = @{}
     )
 
     $existingPid = Get-RecordedPid $Name
@@ -189,15 +248,27 @@ function Start-ManagedProcess {
     Remove-Item -LiteralPath $pidFile -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $stdout, $stderr -ErrorAction SilentlyContinue
 
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
-    $process = Start-Process `
-        -FilePath "powershell.exe" `
-        -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-EncodedCommand", $encoded) `
-        -WorkingDirectory $WorkingDirectory `
-        -RedirectStandardOutput $stdout `
-        -RedirectStandardError $stderr `
-        -WindowStyle Hidden `
-        -PassThru
+    $previousEnvironment = @{}
+    try {
+        foreach ($entry in $Environment.GetEnumerator()) {
+            $previousEnvironment[$entry.Key] = [Environment]::GetEnvironmentVariable($entry.Key, "Process")
+            [Environment]::SetEnvironmentVariable($entry.Key, [string] $entry.Value, "Process")
+        }
+
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
+        $process = Start-Process `
+            -FilePath "powershell.exe" `
+            -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-EncodedCommand", $encoded) `
+            -WorkingDirectory $WorkingDirectory `
+            -RedirectStandardOutput $stdout `
+            -RedirectStandardError $stderr `
+            -WindowStyle Hidden `
+            -PassThru
+    } finally {
+        foreach ($entry in $previousEnvironment.GetEnumerator()) {
+            [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, "Process")
+        }
+    }
 
     Set-Content -LiteralPath $pidFile -Value $process.Id
     Write-Host "Started $Name with PID $($process.Id)"
@@ -313,6 +384,7 @@ function Install-FrontendDependencies {
 function Start-Stack {
     Initialize-Runtime
     Refresh-Path
+    $dotEnv = Read-DotEnv
     Require-Command "docker"
     Require-Command "mvn"
     Require-Command "java"
@@ -342,6 +414,31 @@ function Start-Stack {
     $controlPlaneJar = Get-JarPath "control-plane"
     $workerJar = Get-JarPath "worker-agent"
     $artifactRoot = Join-Path $RuntimeDir "artifacts"
+    $controlPlaneEnvironment = Get-ChildEnvironment -DotEnv $dotEnv -Names @(
+        "PULSEGRID_ADMISSION_MAX_TIMEOUT_SECONDS",
+        "PULSEGRID_ADMISSION_MAX_RETRIES",
+        "PULSEGRID_REGISTRATION_ENABLED",
+        "PULSEGRID_SESSION_COOKIE_NAME",
+        "PULSEGRID_SESSION_TIMEOUT",
+        "PULSEGRID_COOKIE_SECURE",
+        "PULSEGRID_ALLOWED_ORIGINS",
+        "PULSEGRID_OAUTH_GOOGLE_ENABLED",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
+        "PULSEGRID_OAUTH_GITHUB_ENABLED",
+        "GITHUB_CLIENT_ID",
+        "GITHUB_CLIENT_SECRET",
+        "PULSEGRID_OAUTH_REDIRECT_BASE_URL",
+        "PULSEGRID_SCHEDULER_JOB_POLICY",
+        "PULSEGRID_SCHEDULER_PRIORITY_AGING_INTERVAL_SECONDS",
+        "PULSEGRID_SCHEDULER_CLUSTER_POLICY",
+        "PULSEGRID_SCHEDULER_LOCAL_POLICY",
+        "PULSEGRID_EXECUTION_ALLOWED_IMAGE_PATTERNS",
+        "PULSEGRID_ACTUATOR_PROMETHEUS_ENABLED"
+    )
+    $workerEnvironment = Get-ChildEnvironment -DotEnv $dotEnv -Names @(
+        "PULSEGRID_EXECUTION_ALLOWED_IMAGE_PATTERNS"
+    )
 
     $controlPlaneCommand = @"
 Remove-Item Env:DEBUG -ErrorAction SilentlyContinue
@@ -358,7 +455,7 @@ Remove-Item Env:DEBUG -ErrorAction SilentlyContinue
 java -jar '$controlPlaneJar'
 "@
 
-    Start-ManagedProcess -Name "control-plane" -WorkingDirectory $Root -Command $controlPlaneCommand
+    Start-ManagedProcess -Name "control-plane" -WorkingDirectory $Root -Command $controlPlaneCommand -Environment $controlPlaneEnvironment
 
     if (-not $NoWorkers) {
         foreach ($worker in $Workers) {
@@ -377,7 +474,7 @@ Remove-Item Env:DEBUG -ErrorAction SilentlyContinue
 `$env:PULSEGRID_WORKER_ARTIFACT_ROOT = '$($artifactRoot -replace "\\", "\\")'
 java -jar '$workerJar'
 "@
-            Start-ManagedProcess -Name $worker.Name -WorkingDirectory $Root -Command $workerCommand
+            Start-ManagedProcess -Name $worker.Name -WorkingDirectory $Root -Command $workerCommand -Environment $workerEnvironment
         }
     }
 
@@ -388,9 +485,9 @@ java -jar '$workerJar'
 
     Write-Host ""
     Write-Host "PulseGrid is starting."
-    Write-Host "Frontend:      http://127.0.0.1:5173"
-    Write-Host "Control plane: http://127.0.0.1:8080"
-    Write-Host "Solace UI:     http://127.0.0.1:8081"
+    Write-Host "Frontend:      http://localhost:5173"
+    Write-Host "Control plane: http://localhost:8080"
+    Write-Host "Solace UI:     http://localhost:8081"
     Write-Host "Logs:          $LogDir"
 }
 

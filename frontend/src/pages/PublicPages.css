@@ -128,3 +128,46 @@
   .dashboard-preview,.tech-track { animation: none; }
   .flow-packet { display: none; }
 }
+
+/* Functional rewrite compatibility: retain the original visual system while using router links and live auth fields. */
+.public-page a { text-decoration: none; }
+.public-page {
+  --public-green: #007a55;
+  --public-green-dark: #006447;
+}
+.public-page .public-brand { min-height: 0; color: var(--public-navy); text-decoration: none; }
+.public-page .public-primary,
+.public-page .public-secondary { text-decoration: none; white-space: nowrap; transition: transform .2s ease, background .2s ease, border-color .2s ease, box-shadow .2s ease; }
+.public-page .public-primary { background: linear-gradient(135deg, #007e59, #006849); box-shadow: 0 9px 20px rgba(0, 105, 73, .2); }
+.public-page .public-primary:hover { background: linear-gradient(135deg, #006f4f, #005d42); }
+.public-page .public-secondary.small { min-height: 39px; padding-inline: 20px; }
+.public-page .policy-grid { grid-template-columns: repeat(3, 1fr); }
+.public-page .auth-field input { min-height: 0; padding: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.public-page .auth-field button { min-height: 28px; padding: 0; cursor: pointer; }
+.public-page .auth-alert { margin: 0 0 20px; }
+.public-page .field-error { color: #b32632; }
+.public-page .social-button { color: var(--public-navy); text-decoration: none; }
+.public-page .auth-switch a,
+.public-page .auth-footer a { color: var(--public-green-dark); font-weight: 650; }
+.public-page .auth-footer nav i { width: 1px; height: 18px; background: #dfe5eb; }
+.dashboard-preview aside > small { color: #577065; }
+.public-page .public-eyebrow { color: #006b48; font-weight: 700; }
+.public-page .section-kicker { color: #006447; }
+.public-page .dashboard-preview aside > span.active { color: #006b48; }
+.public-page .preview-status.running,
+.public-page .preview-status.succeeded { color: #006b48; }
+.public-page .preview-status.failed { color: #be1f2d; }
+.public-page .job-state.running,
+.public-page .region-code { color: #006b48; }
+.flow-metrics b { font-size: 14px; }
+.flow-metrics small { font-size: 10px; }
+
+@media (max-width: 1100px) {
+  .public-page .policy-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (max-width: 520px) {
+  .public-page .landing-nav { padding-inline: 16px; }
+  .public-page .landing-nav .public-secondary { display: none; }
+  .public-page .policy-grid { grid-template-columns: 1fr; }
+}

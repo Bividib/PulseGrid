@@ -8,6 +8,7 @@ import com.pulsegrid.controlplane.cluster.placement.WorkerPlacementRequest;
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistry;
 import com.pulsegrid.controlplane.cluster.registry.WorkerSnapshot;
 import com.pulsegrid.controlplane.cluster.resource.ResourceManager;
+import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -32,6 +33,7 @@ class RegionalPlacementServiceImplTest {
     private final LocalPlacementPolicy localPlacementPolicy = mock(LocalPlacementPolicy.class);
     private final RegionalPlacementRepository repository = mock(RegionalPlacementRepository.class);
     private final AttemptLifecycleRepository lifecycleRepository = mock(AttemptLifecycleRepository.class);
+    private final PulseGridTransitionMetrics metrics = mock(PulseGridTransitionMetrics.class);
     private final Instant now = Instant.parse("2026-06-20T12:00:00Z");
     private final RegionalPlacementServiceImpl service = new RegionalPlacementServiceImpl(
             workerRegistry,
@@ -39,7 +41,8 @@ class RegionalPlacementServiceImplTest {
             localPlacementPolicy,
             repository,
             lifecycleRepository,
-            Clock.fixed(now, ZoneOffset.UTC)
+            Clock.fixed(now, ZoneOffset.UTC),
+            metrics
     );
 
     @Test

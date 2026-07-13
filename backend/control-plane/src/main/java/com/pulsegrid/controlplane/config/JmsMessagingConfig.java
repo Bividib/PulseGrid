@@ -10,8 +10,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jms.annotation.EnableJms;
 import org.springframework.jms.config.DefaultJmsListenerContainerFactory;
+import org.springframework.jms.connection.CachingConnectionFactory;
 import org.springframework.jms.core.JmsTemplate;
 
 @Configuration
@@ -20,7 +22,7 @@ import org.springframework.jms.core.JmsTemplate;
 public class JmsMessagingConfig {
 
     @Bean
-    public ConnectionFactory solaceConnectionFactory(
+    public SolConnectionFactory solaceConnectionFactory(
             @Value("${pulsegrid.messaging.solace.host}") String host,
             @Value("${pulsegrid.messaging.solace.vpn}") String vpn,
             @Value("${pulsegrid.messaging.solace.username}") String username,
@@ -39,9 +41,20 @@ public class JmsMessagingConfig {
         return connectionFactory;
     }
 
+    @Bean(destroyMethod = "destroy")
+    @Primary
+    public CachingConnectionFactory jmsPublisherConnectionFactory(
+            @Qualifier("solaceConnectionFactory") ConnectionFactory connectionFactory
+    ) {
+        CachingConnectionFactory cachingConnectionFactory = new CachingConnectionFactory(connectionFactory);
+        cachingConnectionFactory.setReconnectOnException(true);
+        cachingConnectionFactory.setSessionCacheSize(8);
+        return cachingConnectionFactory;
+    }
+
     @Bean
     public DefaultJmsListenerContainerFactory jmsListenerContainerFactory(
-            ConnectionFactory connectionFactory
+            @Qualifier("solaceConnectionFactory") ConnectionFactory connectionFactory
     ) {
         DefaultJmsListenerContainerFactory factory = new DefaultJmsListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
@@ -53,8 +66,9 @@ public class JmsMessagingConfig {
     }
 
     @Bean("topicJmsTemplate")
-    @Primary
-    public JmsTemplate topicJmsTemplate(ConnectionFactory connectionFactory) {
+    public JmsTemplate topicJmsTemplate(
+            @Qualifier("jmsPublisherConnectionFactory") ConnectionFactory connectionFactory
+    ) {
         JmsTemplate template = new JmsTemplate(connectionFactory);
         template.setPubSubDomain(true);
         template.setExplicitQosEnabled(true);

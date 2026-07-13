@@ -7,6 +7,7 @@ import com.pulsegrid.worker.artifacts.AttemptArtifactPaths;
 import com.pulsegrid.worker.artifacts.LocalArtifactStore;
 import com.pulsegrid.worker.config.WorkerProperties;
 import com.pulsegrid.worker.events.AttemptLifecyclePublisher;
+import com.pulsegrid.worker.observability.WorkerExecutionMetrics;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.task.SyncTaskExecutor;
@@ -34,6 +35,7 @@ class WorkerRunCommandServiceTest {
     Path tempDir;
 
     private final AttemptLifecyclePublisher publisher = mock(AttemptLifecyclePublisher.class);
+    private final WorkerExecutionMetrics metrics = mock(WorkerExecutionMetrics.class);
 
     @Test
     void successfulExecutionPublishesStartedAndCompleted() {
@@ -144,7 +146,8 @@ class WorkerRunCommandServiceTest {
                 new LocalArtifactStore(properties(), new ObjectMapper().findAndRegisterModules()),
                 publisher,
                 taskExecutor,
-                Clock.fixed(NOW, ZoneOffset.UTC)
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                metrics
         );
     }
 

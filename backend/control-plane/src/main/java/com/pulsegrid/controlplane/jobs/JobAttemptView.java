@@ -13,11 +13,10 @@ public record JobAttemptView(
         String region,
         UUID workerId,
         String workerName,
-        Instant leaseExpiresAt,
         Instant startedAt,
         Instant finishedAt,
         Integer exitCode,
-        String failureReason,
+        String failureSummary,
         boolean stdoutAvailable,
         boolean stderrAvailable,
         boolean artifactAvailable

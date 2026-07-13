@@ -12,6 +12,7 @@ import com.pulsegrid.common.messaging.TopicNames;
 import com.pulsegrid.controlplane.cluster.recovery.RetryBackoffPolicy;
 import com.pulsegrid.controlplane.persistence.JsonbMapper;
 import com.pulsegrid.controlplane.persistence.SqlLoader;
+import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -34,17 +35,20 @@ public class JdbcAttemptLifecycleRepository implements AttemptLifecycleRepositor
     private final JsonbMapper jsonbMapper;
     private final SqlLoader sqlLoader;
     private final RetryBackoffPolicy retryBackoffPolicy;
+    private final PulseGridTransitionMetrics metrics;
 
     public JdbcAttemptLifecycleRepository(
             NamedParameterJdbcTemplate jdbcTemplate,
             JsonbMapper jsonbMapper,
             SqlLoader sqlLoader,
-            RetryBackoffPolicy retryBackoffPolicy
+            RetryBackoffPolicy retryBackoffPolicy,
+            PulseGridTransitionMetrics metrics
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.jsonbMapper = jsonbMapper;
         this.sqlLoader = sqlLoader;
         this.retryBackoffPolicy = retryBackoffPolicy;
+        this.metrics = metrics;
     }
 
     @Override
@@ -371,6 +375,7 @@ public class JdbcAttemptLifecycleRepository implements AttemptLifecycleRepositor
                     "retryCount", nextRetryCount,
                     "nextRetryAt", nextRetryAt.toString()
             ), failedAt);
+            metrics.retryScheduled();
             return new FailureOutcome("Attempt marked " + attemptStatus + "; job scheduled for retry " + nextRetryCount + ".");
         }
 
@@ -390,6 +395,7 @@ public class JdbcAttemptLifecycleRepository implements AttemptLifecycleRepositor
                 "retryCount", state.retryCount(),
                 "maxRetries", state.maxRetries()
         ), failedAt);
+        metrics.retryExhausted();
         return new FailureOutcome("Attempt marked " + attemptStatus + "; job moved to " + finalStatus + ".");
     }
 

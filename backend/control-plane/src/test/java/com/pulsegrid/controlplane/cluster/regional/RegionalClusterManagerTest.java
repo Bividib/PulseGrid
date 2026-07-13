@@ -7,6 +7,7 @@ import com.pulsegrid.controlplane.cluster.registry.WorkerRegistry;
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistryUpdate;
 import com.pulsegrid.controlplane.cluster.registry.WorkerSnapshot;
 import com.pulsegrid.controlplane.cluster.registry.WorkerStatusWriter;
+import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -25,13 +26,15 @@ class RegionalClusterManagerTest {
     private final RegionalPlacementService placementService = mock(RegionalPlacementService.class);
     private final AttemptLifecycleRepository lifecycleRepository = mock(AttemptLifecycleRepository.class);
     private final RegionalCancellationRepository cancellationRepository = mock(RegionalCancellationRepository.class);
+    private final PulseGridTransitionMetrics metrics = mock(PulseGridTransitionMetrics.class);
     private final RegionalClusterManager manager = new RegionalClusterManager(
             registry,
             statusWriter,
             capacityReporter,
             placementService,
             lifecycleRepository,
-            cancellationRepository
+            cancellationRepository,
+            metrics
     );
 
     @Test

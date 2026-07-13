@@ -58,7 +58,7 @@ Use the narrowest meaningful tests while covering the real failure mode:
 Before claiming a backend change is verified, run from `backend`:
 
 ```powershell
-$env:JAVA_HOME='C:\Program Files\Java\jdk-21.0.10'
+$env:JAVA_HOME='C:\Program Files\Java\jdk-21'
 $env:Path="$env:JAVA_HOME\bin;$env:Path"
 mvn test
 ```

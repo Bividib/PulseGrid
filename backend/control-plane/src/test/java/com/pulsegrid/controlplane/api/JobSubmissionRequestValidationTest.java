@@ -15,7 +15,6 @@ class JobSubmissionRequestValidationTest {
     @Test
     void reportsRequestLocalStructuralErrors() {
         JobSubmissionRequest request = new JobSubmissionRequest(
-                null,
                 " ",
                 "",
                 "",

@@ -10,6 +10,7 @@ import com.pulsegrid.controlplane.admission.JobAdmissionController;
 import com.pulsegrid.controlplane.api.JobSubmissionRequest;
 import com.pulsegrid.controlplane.persistence.JsonbMapper;
 import com.pulsegrid.controlplane.persistence.SqlLoader;
+import com.pulsegrid.controlplane.projection.PublicPayloadSanitizer;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,6 +22,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
+import java.util.Locale;
 
 @Service
 public class JobSubmissionService {
@@ -29,26 +31,28 @@ public class JobSubmissionService {
     private final SqlLoader sqlLoader;
     private final JobAdmissionController jobAdmissionController;
     private final Clock clock;
+    private final PublicPayloadSanitizer payloadSanitizer;
 
     public JobSubmissionService(
             NamedParameterJdbcTemplate jdbcTemplate,
             JsonbMapper jsonbMapper,
             SqlLoader sqlLoader,
             JobAdmissionController jobAdmissionController,
-            Clock clock
+            Clock clock,
+            PublicPayloadSanitizer payloadSanitizer
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.jsonbMapper = jsonbMapper;
         this.sqlLoader = sqlLoader;
         this.jobAdmissionController = jobAdmissionController;
         this.clock = clock;
+        this.payloadSanitizer = payloadSanitizer;
     }
 
     @Transactional
-    public JobSubmissionResult submit(JobSubmissionRequest request) {
+    public JobSubmissionResult submit(UUID userId, JobSubmissionRequest request) {
         jobAdmissionController.requireAccepted(request);
 
-        UUID userId = request.userId() == null ? defaultUserId() : request.userId();
         UUID submissionId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();
         Instant now = clock.instant();
@@ -75,6 +79,7 @@ public class JobSubmissionService {
                         .addValue("maxRetries", request.maxRetries())
                         .addValue("estimatedRuntimeSeconds", request.estimatedRuntimeSeconds())
                         .addValue("scheduledFor", request.scheduledFor() == null ? null : timestamp(request.scheduledFor()))
+                        .addValue("deadlineAt", request.deadlineAt() == null ? null : timestamp(request.deadlineAt()))
                         .addValue("tags", jsonbMapper.toJsonb(request.tags()))
                         .addValue("createdAt", timestamp(now))
         );
@@ -117,36 +122,73 @@ public class JobSubmissionService {
         return new JobSubmissionResult(submissionId, jobId, initialStatus.name());
     }
 
-    public List<JobSummary> listRecent() {
-        return jdbcTemplate.query(
-                sqlLoader.load("jobs/list-recent.sql"),
-                new MapSqlParameterSource(),
-                (resultSet, rowNumber) -> new JobSummary(
-                        resultSet.getObject("id", UUID.class),
-                        resultSet.getString("name"),
-                        resultSet.getString("image"),
-                        resultSet.getString("command"),
-                        resultSet.getString("preferred_region"),
-                        resultSet.getString("region_mode"),
-                        resultSet.getInt("priority"),
-                        resultSet.getString("status"),
-                        instant(resultSet.getTimestamp("queued_at")),
-                        instant(resultSet.getTimestamp("started_at")),
-                        instant(resultSet.getTimestamp("finished_at"))
-                )
-        );
+    public JobPage list(UUID userId, JobListQuery query) {
+        return list(userId, query, null);
     }
 
-    public JobDetail get(UUID jobId) {
+    public JobPage listForCluster(UUID userId, UUID clusterId, JobListQuery query) {
+        return list(userId, query, clusterId);
+    }
+
+    private JobPage list(UUID userId, JobListQuery query, UUID exactClusterId) {
+        StringBuilder where = new StringBuilder(" WHERE s.user_id=:userId");
+        MapSqlParameterSource params = new MapSqlParameterSource("userId", userId);
+        if (query.q()!=null && !query.q().isBlank()) { where.append(" AND (lower(s.name) LIKE :q ESCAPE '\\' OR lower(s.image) LIKE :q ESCAPE '\\')"); params.addValue("q", "%"+escapeLike(query.q().trim().toLowerCase(Locale.ROOT))+"%"); }
+        if (!query.statuses().isEmpty()) { where.append(" AND j.status IN (:statuses)"); params.addValue("statuses", query.statuses()); }
+        if (exactClusterId != null) { where.append(" AND a.cluster_id=:clusterId"); params.addValue("clusterId", exactClusterId); }
+        else if (query.region()!=null && !query.region().isBlank()) { where.append(" AND c.region=:region"); params.addValue("region",query.region()); }
+        if (query.priority()!=null) { where.append(" AND s.priority=:priority"); params.addValue("priority",query.priority()); }
+        if (query.createdFrom()!=null) { where.append(" AND j.created_at>=:createdFrom"); params.addValue("createdFrom",timestamp(query.createdFrom())); }
+        if (query.createdTo()!=null) { where.append(" AND j.created_at<=:createdTo"); params.addValue("createdTo",timestamp(query.createdTo())); }
+        String from = " FROM jobs j JOIN job_submissions s ON s.id=j.submission_id LEFT JOIN job_attempts a ON a.id=j.current_attempt_id LEFT JOIN clusters c ON c.id=a.cluster_id LEFT JOIN workers w ON w.id=a.worker_id";
+        Long total = jdbcTemplate.queryForObject("SELECT count(*)"+from+where, params, Long.class);
+        params.addValue("limit",query.size()).addValue("offset",query.offset());
+        List<JobSummary> items = jdbcTemplate.query("""
+                SELECT j.id,s.name,s.image,s.command,j.status,s.priority,s.preferred_region,s.region_mode,
+                  j.created_at,j.queued_at,j.routed_at,j.started_at,j.finished_at,j.current_attempt_id,
+                  a.status current_attempt_status,a.cluster_id,c.name cluster_name,c.region actual_region,
+                  a.worker_id,w.name worker_name,j.retry_count,j.next_retry_at,j.last_error
+                """+from+where+" ORDER BY "+query.orderBy()+" LIMIT :limit OFFSET :offset", params, (rs,row)->summary(rs));
+        long count=total==null?0:total;
+        return new JobPage(items,query.page(),query.size(),count,(int)Math.ceil((double)count/query.size()),query.sort());
+    }
+
+    private JobSummary summary(java.sql.ResultSet rs) throws java.sql.SQLException { return new JobSummary(
+            rs.getObject("id",UUID.class),rs.getString("name"),rs.getString("image"),rs.getString("command"),rs.getString("status"),rs.getInt("priority"),
+            rs.getString("preferred_region"),rs.getString("region_mode"),instant(rs.getTimestamp("created_at")),instant(rs.getTimestamp("queued_at")),
+            instant(rs.getTimestamp("routed_at")),instant(rs.getTimestamp("started_at")),instant(rs.getTimestamp("finished_at")),rs.getObject("current_attempt_id",UUID.class),
+            rs.getString("current_attempt_status"),rs.getObject("cluster_id",UUID.class),rs.getString("cluster_name"),rs.getString("actual_region"),
+            rs.getObject("worker_id",UUID.class),rs.getString("worker_name"),rs.getInt("retry_count"),instant(rs.getTimestamp("next_retry_at")),
+            payloadSanitizer.failureSummary(rs.getString("status"), null)); }
+
+    private String escapeLike(String value) { return value.replace("\\","\\\\").replace("%","\\%").replace("_","\\_"); }
+
+    public JobDetail get(UUID userId, UUID jobId) {
         List<JobDetail> results = jdbcTemplate.query(
                 sqlLoader.load("jobs/get-detail.sql"),
-                new MapSqlParameterSource("jobId", jobId),
-                (resultSet, rowNumber) -> new JobDetail(
+                new MapSqlParameterSource().addValue("jobId", jobId).addValue("userId", userId),
+                (resultSet, rowNumber) -> detail(resultSet)
+        );
+
+        return results.stream()
+                .findFirst()
+                .orElseThrow(() -> new NoSuchElementException("Job " + jobId + " was not found."));
+    }
+
+    private JobDetail detail(java.sql.ResultSet resultSet) throws java.sql.SQLException {
+        java.util.Map<String,String> environment=jsonbMapper.readStringMap(resultSet.getString("environment"));
+        java.util.Map<String,String> redacted=new java.util.LinkedHashMap<>();
+        java.util.Set<String> sensitive=new java.util.LinkedHashSet<>();
+        environment.forEach((key,value)-> { if (isSensitive(key)) sensitive.add(key); else redacted.put(key,value); });
+        return new JobDetail(
                         resultSet.getObject("id", UUID.class),
                         resultSet.getObject("submission_id", UUID.class),
                         resultSet.getString("name"),
                         resultSet.getString("image"),
                         resultSet.getString("command"),
+                        java.util.Map.copyOf(redacted),
+                        java.util.Set.copyOf(sensitive),
+                        jsonbMapper.readStringMap(resultSet.getString("tags")),
                         resultSet.getString("preferred_region"),
                         resultSet.getString("region_mode"),
                         resultSet.getInt("requested_cpu"),
@@ -155,26 +197,26 @@ public class JobSubmissionService {
                         resultSet.getInt("priority"),
                         resultSet.getInt("timeout_seconds"),
                         resultSet.getInt("max_retries"),
+                        resultSet.getObject("estimated_runtime_seconds",Integer.class),
                         instant(resultSet.getTimestamp("scheduled_for")),
+                        instant(resultSet.getTimestamp("deadline_at")),
                         resultSet.getString("status"),
                         resultSet.getInt("retry_count"),
                         instant(resultSet.getTimestamp("next_retry_at")),
+                        instant(resultSet.getTimestamp("created_at")),
                         instant(resultSet.getTimestamp("queued_at")),
                         instant(resultSet.getTimestamp("routed_at")),
                         instant(resultSet.getTimestamp("started_at")),
                         instant(resultSet.getTimestamp("finished_at")),
-                        resultSet.getString("last_error")
-                )
-        );
-
-        return results.stream()
-                .findFirst()
-                .orElseThrow(() -> new NoSuchElementException("Job " + jobId + " was not found."));
+                        payloadSanitizer.failureSummary(
+                                resultSet.getString("status"), null),
+                        resultSet.getObject("current_attempt_id",UUID.class), resultSet.getString("current_attempt_status"),
+                        resultSet.getObject("cluster_id",UUID.class),resultSet.getString("cluster_name"),resultSet.getString("actual_region"),
+                        resultSet.getObject("worker_id",UUID.class),resultSet.getString("worker_name")
+                );
     }
 
-    private UUID defaultUserId() {
-        return UUID.fromString("00000000-0000-0000-0000-000000000001");
-    }
+    private boolean isSensitive(String key) { return key != null && key.toUpperCase(java.util.Locale.ROOT).matches(".*(TOKEN|SECRET|PASSWORD|KEY|CREDENTIAL|AUTH).*"); }
 
     private Instant instant(Timestamp timestamp) {
         return timestamp == null ? null : timestamp.toInstant();

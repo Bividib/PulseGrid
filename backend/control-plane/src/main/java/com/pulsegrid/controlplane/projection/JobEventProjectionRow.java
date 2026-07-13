@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 
 public record JobEventProjectionRow(
+        UUID ownerId,
         UUID eventId,
         String eventType,
         UUID jobId,

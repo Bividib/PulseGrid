@@ -44,10 +44,10 @@ public class JdbcJobCancellationRepository implements JobCancellationRepository 
 
     @Override
     @Transactional
-    public JobCancellationResult cancel(UUID jobId, String reason) {
+    public JobCancellationResult cancel(UUID userId, UUID jobId, String reason) {
         List<CancellationState> states = jdbcTemplate.query(
                 sqlLoader.load("jobs/cancellation/load-cancellation-state.sql"),
-                new MapSqlParameterSource("jobId", jobId),
+                new MapSqlParameterSource().addValue("jobId", jobId).addValue("userId", userId),
                 (resultSet, rowNumber) -> state(resultSet)
         );
         if (states.isEmpty()) {

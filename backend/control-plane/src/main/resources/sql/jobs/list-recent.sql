@@ -12,5 +12,6 @@ SELECT
     j.finished_at
 FROM jobs j
 JOIN job_submissions s ON s.id = j.submission_id
+WHERE s.user_id = :userId
 ORDER BY j.created_at DESC
 LIMIT 100

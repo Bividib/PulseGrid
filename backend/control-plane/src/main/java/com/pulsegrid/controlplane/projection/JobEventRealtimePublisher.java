@@ -3,6 +3,7 @@ package com.pulsegrid.controlplane.projection;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsegrid.controlplane.realtime.RealtimeWebSocketHandler;
+import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -12,6 +13,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.time.Clock;
+import java.time.Duration;
 
 @Component
 public class JobEventRealtimePublisher {
@@ -22,6 +25,8 @@ public class JobEventRealtimePublisher {
     private final UiProjectionService projectionService;
     private final RealtimeWebSocketHandler webSocketHandler;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
+    private final PulseGridTransitionMetrics metrics;
     private final AtomicBoolean initialized = new AtomicBoolean(false);
     private final AtomicReference<JobEventCursor> cursor = new AtomicReference<>();
 
@@ -29,12 +34,16 @@ public class JobEventRealtimePublisher {
             JobEventProjectionRepository repository,
             UiProjectionService projectionService,
             RealtimeWebSocketHandler webSocketHandler,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            Clock clock,
+            PulseGridTransitionMetrics metrics
     ) {
         this.repository = repository;
         this.projectionService = projectionService;
         this.webSocketHandler = webSocketHandler;
         this.objectMapper = objectMapper;
+        this.clock = clock;
+        this.metrics = metrics;
     }
 
     @Scheduled(fixedDelayString = "${pulsegrid.realtime.poll-interval-ms:1000}")
@@ -56,12 +65,15 @@ public class JobEventRealtimePublisher {
 
     private boolean broadcast(JobEventProjectionRow row) {
         try {
-            webSocketHandler.broadcast(objectMapper.writeValueAsString(projectionService.toUiEvent(row)));
+            webSocketHandler.sendToUser(row.ownerId(), objectMapper.writeValueAsString(projectionService.toUiEvent(row)));
+            metrics.realtimeProjectionDelivered(Duration.between(row.createdAt(), clock.instant()));
             return true;
         } catch (JsonProcessingException ex) {
+            metrics.realtimeProjectionFailed();
             log.warn("Failed to serialize UI realtime event {}.", row.eventId(), ex);
             return false;
         } catch (RuntimeException ex) {
+            metrics.realtimeProjectionFailed();
             log.warn("Failed to broadcast UI realtime event {}.", row.eventId(), ex);
             return false;
         }

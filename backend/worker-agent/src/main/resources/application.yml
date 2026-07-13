@@ -9,6 +9,8 @@ management:
         include: health,info,metrics
 
 pulsegrid:
+  execution:
+    allowed-image-patterns: ${PULSEGRID_EXECUTION_ALLOWED_IMAGE_PATTERNS:}
   messaging:
     jms-enabled: ${PULSEGRID_MESSAGING_JMS_ENABLED:false}
     solace:
