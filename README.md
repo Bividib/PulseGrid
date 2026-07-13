@@ -75,7 +75,7 @@ docker compose up --build
 Compose performs both infrastructure initialization stages automatically:
 
 ```text
-postgres -> postgres-migrate (Flyway V1 through V4)
+postgres -> postgres-migrate (Flyway V1 through V5)
 solace -> solace-init (SEMP VPN/users/queues/subscriptions)
 ```
 

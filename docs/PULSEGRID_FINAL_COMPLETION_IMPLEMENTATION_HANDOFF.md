@@ -93,7 +93,7 @@ No commit, push, migration rewrite, provider-console change, or credential rotat
 | 19:10–19:14 | `pulsegrid.ps1 restart` and `pulsegrid.ps1 status` | Pass; current source rebuilt, PostgreSQL/Solace reprovisioned, control plane, frontend, and all five workers running |
 | 19:14 | `/actuator/health` and rebuilt browser logout smoke | Pass; health `UP`, `#/jobs` changed immediately to `#/signin`, and the protected shell was removed without refresh |
 | 19:08 | `git diff --check`, `docker compose config --quiet`, and publishable-tree private-key scan | Pass; line-ending conversion warnings only and no private-key markers |
-| 19:18 | PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` for owner-scoped exact-cluster count/page queries | Pass; representative local queries completed in under 1 ms with three shared-buffer hits; sequential scans are appropriate for the 14-row fixture and do not justify a speculative V5 index migration |
+| 19:18 | PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` for owner-scoped exact-cluster count/page queries | Pass; representative local queries completed in under 1 ms with three shared-buffer hits; sequential scans are appropriate for the 14-row fixture and do not justify a speculative index migration |
 | 19:41–19:45 | final `pulsegrid.ps1 restart`, Solace bootstrap, status, health, and browser logout smoke | Pass; the final source including accessibility changes was rebuilt, all seven JVM/frontend processes run, PostgreSQL is healthy, Solace provisioning completed through a temporary no-bind-mount fallback after a Docker Desktop host-mount race, health is `UP`, frontend is HTTP 200, and logout again changed `#/jobs` immediately to `#/signin` |
 
 The live stack remains running. Cold control-plane startup took roughly 72 seconds in the resource-constrained local Docker Desktop environment; health checks should allow for this.
@@ -132,7 +132,7 @@ Follow-up verification:
 ## Remaining release work
 
 1. Run and record the documented worker-loss, broker-outage/recovery, timeout, retry/dead-letter, missing-artifact, and realtime-disconnect exercises. Running cancellation is already proved.
-2. Repeat owner/exact-cluster query-plan sampling with production-like cardinality before a scaled deployment. The current 14-row local fixture executes both representative plans in under 1 ms, so no evidence currently justifies a speculative V5 index migration.
+2. Repeat owner/exact-cluster query-plan sampling with production-like cardinality before a scaled deployment. The current 14-row local fixture executes both representative plans in under 1 ms, so no evidence currently justifies a speculative index migration.
 3. Complete the remaining user-operated release matrix against the final rebuilt source. The automated clean rebuild now includes the accessibility changes; process status, health, Solace provisioning, and rebuilt-browser logout smoke are complete.
 
 ## User-only/manual actions
@@ -149,5 +149,5 @@ Follow-up verification:
 - Publication branch: `dev`, based on `main` before the final implementation commit.
 - Publication target: draft pull request from `dev` to `main`; authoritative commit and PR metadata live in GitHub.
 - Scope: the predecessor implementation, OAuth/logout corrections, completion audit work, accessibility coverage, and live full-stack test gate are one reviewed delivery unit.
-- Database migrations: V1–V4 only; existing migrations were not edited in this completion pass.
+- Database migrations: append-only V1–V5; V5 widens the Spring Session principal-name column without rewriting applied migration history.
 - Secrets: no secret values were added to this handoff.

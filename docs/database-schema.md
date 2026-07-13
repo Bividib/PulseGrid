@@ -1,6 +1,6 @@
 # Database Schema
 
-Flyway V3 adds user display/profile fields, normalized-email uniqueness, OAuth identity mappings, per-user defaults, and standard Spring Session JDBC tables. V4 adds nullable `job_submissions.deadline_at` plus its partial index. V1 and V2 remain immutable, and seeded legacy jobs remain owned by the passwordless legacy identity.
+Flyway V3 adds user display/profile fields, normalized-email uniqueness, OAuth identity mappings, per-user defaults, and standard Spring Session JDBC tables. V4 adds nullable `job_submissions.deadline_at` plus its partial index. V5 widens Spring Session's principal-name column to the accepted 254-character email limit. V1 and V2 remain immutable, and seeded legacy jobs remain owned by the passwordless legacy identity.
 
 PostgreSQL is initialized by the one-shot `postgres-migrate` Compose service before the control plane starts. The single executable Flyway migration history lives at:
 
@@ -26,6 +26,9 @@ The first version intentionally omits raw log, benchmark, ML, recurring schedule
 
 - `V1__initial_schema.sql`: core tables, foreign keys, partial unique indexes, local user, two clusters, and five logical workers.
 - `V2__scheduler_runtime_hardening.sql`: retry due time, artifact directory, domain check constraints, scheduler indexes, and initial cluster capacity snapshots.
+- `V3__auth_sessions_and_user_settings.sql`: user profiles, normalized-email uniqueness, OAuth identities, per-user defaults, and JDBC-backed sessions.
+- `V4__job_deadlines.sql`: optional deadlines and the partial deadline index.
+- `V5__widen_session_principal_name.sql`: aligns the persisted session principal with the 254-character email contract.
 
 ## Important Keys
 

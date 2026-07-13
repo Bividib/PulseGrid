@@ -3,6 +3,10 @@ package com.pulsegrid.controlplane.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsegrid.controlplane.api.ApiErrorResponse;
 import com.pulsegrid.controlplane.auth.AuthUserRepository;
+import com.pulsegrid.controlplane.auth.OAuthSessionSuccessHandler;
+import com.pulsegrid.controlplane.auth.VerifiedEmailOAuth2UserService;
+import com.pulsegrid.controlplane.auth.VerifiedEmailOidcUserService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -10,22 +14,26 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.session.web.http.DefaultCookieSerializer;
 
 import java.util.Map;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
-import com.pulsegrid.controlplane.auth.VerifiedEmailOAuth2UserService;
-import com.pulsegrid.controlplane.auth.VerifiedEmailOidcUserService;
-import com.pulsegrid.controlplane.auth.OAuthSessionSuccessHandler;
-import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
-import org.springframework.security.web.context.SecurityContextRepository;
+import java.util.Set;
 
 @Configuration
 public class SecurityConfig {
+    private static final Set<String> PUBLIC_OAUTH_ERROR_CODES = Set.of(
+            "unverified_email",
+            "provider_unavailable"
+    );
+
     @Bean
     PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(); }
 
@@ -88,9 +96,18 @@ public class SecurityConfig {
                             .userService(oauthUsers)
                             .oidcUserService(oidcUsers))
                     .successHandler(oauthSuccess)
-                    .failureHandler((request,response,error)->response.sendRedirect("/#/signin?oauthError=authentication_failed")));
+                    .failureHandler((request,response,error)->response.sendRedirect(
+                            "/#/signin?oauthError=" + oauthErrorCode(error))));
         }
         return http.build();
+    }
+
+    static String oauthErrorCode(AuthenticationException error) {
+        if (error instanceof OAuth2AuthenticationException oauthError
+                && PUBLIC_OAUTH_ERROR_CODES.contains(oauthError.getError().getErrorCode())) {
+            return oauthError.getError().getErrorCode();
+        }
+        return "authentication_failed";
     }
 
     private static void write(ObjectMapper mapper, jakarta.servlet.http.HttpServletResponse response, int status,

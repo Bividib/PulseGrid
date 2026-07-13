@@ -77,6 +77,8 @@ Important files:
 - nullable `job_submissions.deadline_at`;
 - a partial index for non-null deadlines.
 
+`V5__widen_session_principal_name.sql` widens `SPRING_SESSION.PRINCIPAL_NAME` to 254 characters so every accepted email can be persisted as the authenticated principal.
+
 V1 and V2 were not modified for this work.
 
 #### Local authentication
@@ -120,6 +122,7 @@ Important files:
 
 - `backend/control-plane/src/main/resources/db/migration/V3__auth_sessions_and_user_settings.sql`
 - `backend/control-plane/src/main/resources/db/migration/V4__job_deadlines.sql`
+- `backend/control-plane/src/main/resources/db/migration/V5__widen_session_principal_name.sql`
 - `backend/control-plane/src/main/java/com/pulsegrid/controlplane/auth/`
 - `backend/control-plane/src/main/java/com/pulsegrid/controlplane/config/SecurityConfig.java`
 - `backend/control-plane/src/main/java/com/pulsegrid/controlplane/config/OAuthClientConfig.java`

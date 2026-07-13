@@ -21,6 +21,7 @@ class FlywayUpgradeIntegrationTest {
         Flyway latest=flyway(null);latest.migrate();
         assertThat(jdbc.queryForObject("SELECT display_name FROM users WHERE email='local@pulsegrid.dev'",String.class)).isEqualTo("local-user");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_name IN ('spring_session','spring_session_attributes','oauth_accounts','user_settings')",Integer.class)).isEqualTo(4);
+        assertThat(jdbc.queryForObject("SELECT character_maximum_length FROM information_schema.columns WHERE table_name='spring_session' AND column_name='principal_name'",Integer.class)).isEqualTo(254);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_name='job_submissions' AND column_name='deadline_at'",Integer.class)).isEqualTo(1);
         assertThatThrownBy(()->jdbc.update("INSERT INTO users(id,username,email,password_hash,display_name) VALUES (gen_random_uuid(),'duplicate','LOCAL@PULSEGRID.DEV',null,'Duplicate')")).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
