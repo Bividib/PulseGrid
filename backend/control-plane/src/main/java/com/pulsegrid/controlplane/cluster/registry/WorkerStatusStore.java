@@ -1,34 +1,39 @@
 package com.pulsegrid.controlplane.cluster.registry;
 
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.pulsegrid.controlplane.persistence.SqlLoader;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Instant;
 
 @Repository
-public class WorkerStatusStore {
-    private final JdbcTemplate jdbcTemplate;
+public class WorkerStatusStore implements WorkerStatusWriter {
+    private final NamedParameterJdbcTemplate jdbcTemplate;
+    private final SqlLoader sqlLoader;
+    private final Clock clock;
 
-    public WorkerStatusStore(JdbcTemplate jdbcTemplate) {
+    public WorkerStatusStore(NamedParameterJdbcTemplate jdbcTemplate, SqlLoader sqlLoader, Clock clock) {
         this.jdbcTemplate = jdbcTemplate;
+        this.sqlLoader = sqlLoader;
+        this.clock = clock;
     }
 
-    public void persistTransition(WorkerSnapshot snapshot) {
-        jdbcTemplate.update("""
-                UPDATE workers
-                SET status = ?,
-                    last_seen_at = ?,
-                    last_status_change_at = ?,
-                    updated_at = ?
-                WHERE id = ?
-                  AND status <> ?
-                """,
-                snapshot.status().name(),
-                Timestamp.from(snapshot.receivedAt()),
-                Timestamp.from(snapshot.receivedAt()),
-                Timestamp.from(snapshot.receivedAt()),
-                snapshot.workerId(),
-                snapshot.status().name()
+    @Override
+    public void persistHeartbeat(WorkerSnapshot snapshot, boolean statusChanged) {
+        Timestamp receivedAt = Timestamp.from(snapshot.receivedAt());
+        Instant updatedAt = clock.instant();
+        jdbcTemplate.update(
+                sqlLoader.load("workers/persist-status-transition.sql"),
+                new MapSqlParameterSource()
+                        .addValue("status", snapshot.status().name())
+                        .addValue("lastSeenAt", receivedAt)
+                        .addValue("statusChanged", statusChanged)
+                        .addValue("lastStatusChangeAt", Timestamp.from(updatedAt))
+                        .addValue("updatedAt", Timestamp.from(updatedAt))
+                        .addValue("workerId", snapshot.workerId())
         );
     }
 }

@@ -2,10 +2,11 @@ package com.pulsegrid.controlplane.cluster.regional;
 
 import com.pulsegrid.common.domain.WorkerStatus;
 import com.pulsegrid.common.events.WorkerHeartbeatEvent;
+import com.pulsegrid.controlplane.cluster.capacity.ClusterCapacityReporter;
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistry;
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistryUpdate;
 import com.pulsegrid.controlplane.cluster.registry.WorkerSnapshot;
-import com.pulsegrid.controlplane.cluster.registry.WorkerStatusStore;
+import com.pulsegrid.controlplane.cluster.registry.WorkerStatusWriter;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -19,8 +20,19 @@ import static org.mockito.Mockito.when;
 
 class RegionalClusterManagerTest {
     private final WorkerRegistry registry = mock(WorkerRegistry.class);
-    private final WorkerStatusStore statusStore = mock(WorkerStatusStore.class);
-    private final RegionalClusterManager manager = new RegionalClusterManager(registry, statusStore);
+    private final WorkerStatusWriter statusWriter = mock(WorkerStatusWriter.class);
+    private final ClusterCapacityReporter capacityReporter = mock(ClusterCapacityReporter.class);
+    private final RegionalPlacementService placementService = mock(RegionalPlacementService.class);
+    private final AttemptLifecycleRepository lifecycleRepository = mock(AttemptLifecycleRepository.class);
+    private final RegionalCancellationRepository cancellationRepository = mock(RegionalCancellationRepository.class);
+    private final RegionalClusterManager manager = new RegionalClusterManager(
+            registry,
+            statusWriter,
+            capacityReporter,
+            placementService,
+            lifecycleRepository,
+            cancellationRepository
+    );
 
     @Test
     void statusTransitionIsPersisted() {
@@ -31,11 +43,12 @@ class RegionalClusterManagerTest {
 
         manager.handleHeartbeat(heartbeat);
 
-        verify(statusStore).persistTransition(snapshot);
+        verify(statusWriter).persistHeartbeat(snapshot, true);
+        verify(capacityReporter).refreshCluster(snapshot.clusterId());
     }
 
     @Test
-    void routineHeartbeatDoesNotWriteDatabase() {
+    void routineHeartbeatPersistsLivenessWithoutTransition() {
         WorkerHeartbeatEvent heartbeat = heartbeat();
         WorkerSnapshot snapshot = snapshot();
         when(registry.recordHeartbeat(heartbeat))
@@ -43,7 +56,22 @@ class RegionalClusterManagerTest {
 
         manager.handleHeartbeat(heartbeat);
 
-        verify(statusStore, never()).persistTransition(snapshot);
+        verify(statusWriter).persistHeartbeat(snapshot, false);
+        verify(capacityReporter).refreshCluster(snapshot.clusterId());
+    }
+
+    @Test
+    void ignoredHeartbeatDoesNotWriteDatabaseOrCapacity() {
+        WorkerHeartbeatEvent heartbeat = heartbeat();
+        WorkerSnapshot snapshot = snapshot();
+        when(registry.recordHeartbeat(heartbeat))
+                .thenReturn(WorkerRegistryUpdate.ignored(snapshot));
+
+        manager.handleHeartbeat(heartbeat);
+
+        verify(statusWriter, never()).persistHeartbeat(snapshot, false);
+        verify(statusWriter, never()).persistHeartbeat(snapshot, true);
+        verify(capacityReporter, never()).refreshCluster(snapshot.clusterId());
     }
 
     private WorkerHeartbeatEvent heartbeat() {

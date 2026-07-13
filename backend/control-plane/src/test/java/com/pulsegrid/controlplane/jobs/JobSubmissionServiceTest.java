@@ -8,11 +8,16 @@ import com.pulsegrid.controlplane.admission.JobAdmissionController;
 import com.pulsegrid.controlplane.admission.AdmissionViolation;
 import com.pulsegrid.controlplane.admission.InvalidJobSubmissionException;
 import com.pulsegrid.controlplane.api.JobSubmissionRequest;
+import com.pulsegrid.controlplane.persistence.JsonbMapper;
+import com.pulsegrid.controlplane.persistence.SqlLoader;
 import com.pulsegrid.controlplane.support.JobSubmissionRequests;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.postgresql.util.PGobject;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.core.io.DefaultResourceLoader;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -31,12 +36,15 @@ import static org.mockito.Mockito.verify;
 class JobSubmissionServiceTest {
     private static final Instant NOW = Instant.parse("2026-06-19T12:00:00Z");
 
-    private final JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+    private final NamedParameterJdbcTemplate jdbcTemplate = mock(NamedParameterJdbcTemplate.class);
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
+    private final JsonbMapper jsonbMapper = new JsonbMapper(objectMapper);
+    private final SqlLoader sqlLoader = new SqlLoader(new DefaultResourceLoader());
     private final JobAdmissionController admissionController = new JobAdmissionController(List.of());
     private final JobSubmissionService service = new JobSubmissionService(
             jdbcTemplate,
-            objectMapper,
+            jsonbMapper,
+            sqlLoader,
             admissionController,
             Clock.fixed(NOW, ZoneOffset.UTC)
     );
@@ -46,13 +54,13 @@ class JobSubmissionServiceTest {
         JobSubmissionResult result = service.submit(JobSubmissionRequests.valid());
 
         assertThat(result.status()).isEqualTo("QUEUED");
-        ArgumentCaptor<Object[]> arguments = ArgumentCaptor.forClass(Object[].class);
+        ArgumentCaptor<SqlParameterSource> arguments = ArgumentCaptor.forClass(SqlParameterSource.class);
         verify(jdbcTemplate, times(3)).update(anyString(), arguments.capture());
 
-        Object[] outboxArguments = arguments.getAllValues().get(2);
-        PGobject payload = (PGobject) outboxArguments[3];
+        MapSqlParameterSource outboxArguments = (MapSqlParameterSource) arguments.getAllValues().get(2);
+        PGobject payload = (PGobject) outboxArguments.getValue("payload");
         EventEnvelope<JobQueuedEvent> envelope = readJobQueuedEnvelope(payload.getValue());
-        assertThat(envelope.eventId()).isEqualTo(outboxArguments[0]);
+        assertThat(envelope.eventId()).isEqualTo(outboxArguments.getValue("eventId"));
         assertThat(envelope.eventType()).isEqualTo(MessageTypes.JOB_QUEUED);
         assertThat(envelope.version()).isEqualTo("v1");
         assertThat(envelope.correlationId()).isEqualTo(result.jobId());
@@ -68,7 +76,7 @@ class JobSubmissionServiceTest {
         JobSubmissionResult result = service.submit(request);
 
         assertThat(result.status()).isEqualTo("CREATED");
-        verify(jdbcTemplate, times(2)).update(anyString(), any(Object[].class));
+        verify(jdbcTemplate, times(2)).update(anyString(), any(SqlParameterSource.class));
     }
 
     @Test
@@ -78,7 +86,8 @@ class JobSubmissionServiceTest {
         )));
         JobSubmissionService rejectingService = new JobSubmissionService(
                 jdbcTemplate,
-                objectMapper,
+                jsonbMapper,
+                sqlLoader,
                 rejectingController,
                 Clock.fixed(NOW, ZoneOffset.UTC)
         );
@@ -86,7 +95,7 @@ class JobSubmissionServiceTest {
         assertThatThrownBy(() -> rejectingService.submit(JobSubmissionRequests.valid()))
                 .isInstanceOf(InvalidJobSubmissionException.class);
 
-        verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+        verify(jdbcTemplate, never()).update(anyString(), any(SqlParameterSource.class));
     }
 
     private EventEnvelope<JobQueuedEvent> readJobQueuedEnvelope(String json) {

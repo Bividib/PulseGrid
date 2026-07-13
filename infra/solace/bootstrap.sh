@@ -159,6 +159,30 @@ ensure_queue() {
     "queue ${queue_name}"
 }
 
+wait_for_message_spool() {
+  echo "Waiting for Solace message spool for VPN ${VPN_NAME}..."
+  attempt=0
+  ready_timeout_seconds="${SOLACE_READY_TIMEOUT_SECONDS:-300}"
+  while :; do
+    request GET "/msgVpns/${VPN_NAME}/queues?count=1"
+    if [ "$HTTP_CODE" = "200" ]; then
+      return
+    fi
+
+    if ! grep -Fq '"status":"MESSAGE_SPOOL_DATA_NOT_AVAILABLE"' /tmp/solace-response.json; then
+      require_success "checking message spool readiness"
+    fi
+
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge "$ready_timeout_seconds" ]; then
+      echo "Solace message spool did not become ready within ${ready_timeout_seconds} seconds." >&2
+      cat /tmp/solace-response.json >&2 || true
+      exit 1
+    fi
+    sleep 1
+  done
+}
+
 echo "Waiting for Solace SEMP API at ${SEMP_BASE}..."
 attempt=0
 ready_timeout_seconds="${SOLACE_READY_TIMEOUT_SECONDS:-300}"
@@ -186,6 +210,8 @@ ensure_object \
     \"maxMsgSpoolUsage\": 1500
   }" \
   "Message VPN ${VPN_NAME}"
+
+wait_for_message_spool
 
 ensure_object \
   "/msgVpns/${VPN_NAME}/aclProfiles" \

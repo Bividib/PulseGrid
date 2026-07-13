@@ -1,6 +1,6 @@
 package com.pulsegrid.controlplane.api;
 
-import com.pulsegrid.controlplane.cluster.ClusterQueryService;
+import com.pulsegrid.controlplane.cluster.ClusterReader;
 import com.pulsegrid.controlplane.cluster.ClusterView;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -11,14 +11,14 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/clusters")
 public class ClusterController {
-    private final ClusterQueryService clusterQueryService;
+    private final ClusterReader clusterReader;
 
-    public ClusterController(ClusterQueryService clusterQueryService) {
-        this.clusterQueryService = clusterQueryService;
+    public ClusterController(ClusterReader clusterReader) {
+        this.clusterReader = clusterReader;
     }
 
     @GetMapping
     public List<ClusterView> list() {
-        return clusterQueryService.list();
+        return clusterReader.list();
     }
 }

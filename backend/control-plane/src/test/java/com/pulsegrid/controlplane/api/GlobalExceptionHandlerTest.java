@@ -37,4 +37,14 @@ class GlobalExceptionHandlerTest {
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().error()).isEqualTo("MALFORMED_REQUEST");
     }
+
+    @Test
+    void mapsExplicitBadRequestExceptionWithoutCatchingInternalIllegalArguments() {
+        ResponseEntity<ApiErrorResponse> response = handler.handleBadRequest(new BadRequestException("Log stream must be stdout or stderr."));
+
+        assertThat(response.getStatusCode().value()).isEqualTo(400);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().error()).isEqualTo("INVALID_REQUEST");
+        assertThat(response.getBody().message()).isEqualTo("Log stream must be stdout or stderr.");
+    }
 }

@@ -1,7 +1,5 @@
 package com.pulsegrid.controlplane.jobs;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pulsegrid.common.domain.JobStatus;
 import com.pulsegrid.common.domain.OutboxStatus;
 import com.pulsegrid.common.events.EventEnvelope;
@@ -10,35 +8,38 @@ import com.pulsegrid.common.messaging.MessageTypes;
 import com.pulsegrid.common.messaging.TopicNames;
 import com.pulsegrid.controlplane.admission.JobAdmissionController;
 import com.pulsegrid.controlplane.api.JobSubmissionRequest;
-import org.postgresql.util.PGobject;
-import org.springframework.jdbc.core.JdbcTemplate;
+import com.pulsegrid.controlplane.persistence.JsonbMapper;
+import com.pulsegrid.controlplane.persistence.SqlLoader;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 
 @Service
 public class JobSubmissionService {
-    private final JdbcTemplate jdbcTemplate;
-    private final ObjectMapper objectMapper;
+    private final NamedParameterJdbcTemplate jdbcTemplate;
+    private final JsonbMapper jsonbMapper;
+    private final SqlLoader sqlLoader;
     private final JobAdmissionController jobAdmissionController;
     private final Clock clock;
 
     public JobSubmissionService(
-            JdbcTemplate jdbcTemplate,
-            ObjectMapper objectMapper,
+            NamedParameterJdbcTemplate jdbcTemplate,
+            JsonbMapper jsonbMapper,
+            SqlLoader sqlLoader,
             JobAdmissionController jobAdmissionController,
             Clock clock
     ) {
         this.jdbcTemplate = jdbcTemplate;
-        this.objectMapper = objectMapper;
+        this.jsonbMapper = jsonbMapper;
+        this.sqlLoader = sqlLoader;
         this.jobAdmissionController = jobAdmissionController;
         this.clock = clock;
     }
@@ -55,39 +56,38 @@ public class JobSubmissionService {
         JobStatus initialStatus = dueNow ? JobStatus.QUEUED : JobStatus.CREATED;
         Instant queuedAt = dueNow ? now : null;
 
-        jdbcTemplate.update("""
-                INSERT INTO job_submissions (
-                    id, user_id, name, image, command, environment, preferred_region, region_mode,
-                    requested_cpu, requested_memory_mb, requested_vram_mb, priority, timeout_seconds,
-                    max_retries, estimated_runtime_seconds, scheduled_for, tags, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                submissionId,
-                userId,
-                request.name(),
-                request.image(),
-                request.command(),
-                jsonb(request.environment()),
-                request.preferredRegion(),
-                request.regionMode().name(),
-                request.requestedCpu(),
-                request.requestedMemoryMb(),
-                request.requestedVramMb(),
-                request.priority(),
-                request.timeoutSeconds(),
-                request.maxRetries(),
-                request.estimatedRuntimeSeconds(),
-                request.scheduledFor(),
-                jsonb(request.tags()),
-                now
+        jdbcTemplate.update(
+                sqlLoader.load("jobs/insert-submission.sql"),
+                new MapSqlParameterSource()
+                        .addValue("submissionId", submissionId)
+                        .addValue("userId", userId)
+                        .addValue("name", request.name())
+                        .addValue("image", request.image())
+                        .addValue("command", request.command())
+                        .addValue("environment", jsonbMapper.toJsonb(request.environment()))
+                        .addValue("preferredRegion", request.preferredRegion())
+                        .addValue("regionMode", request.regionMode().name())
+                        .addValue("requestedCpu", request.requestedCpu())
+                        .addValue("requestedMemoryMb", request.requestedMemoryMb())
+                        .addValue("requestedVramMb", request.requestedVramMb())
+                        .addValue("priority", request.priority())
+                        .addValue("timeoutSeconds", request.timeoutSeconds())
+                        .addValue("maxRetries", request.maxRetries())
+                        .addValue("estimatedRuntimeSeconds", request.estimatedRuntimeSeconds())
+                        .addValue("scheduledFor", request.scheduledFor() == null ? null : timestamp(request.scheduledFor()))
+                        .addValue("tags", jsonbMapper.toJsonb(request.tags()))
+                        .addValue("createdAt", timestamp(now))
         );
 
-        jdbcTemplate.update("""
-                INSERT INTO jobs (
-                    id, submission_id, status, retry_count, queued_at, created_at, updated_at
-                ) VALUES (?, ?, ?, 0, ?, ?, ?)
-                """,
-                jobId, submissionId, initialStatus.name(), queuedAt, now, now
+        jdbcTemplate.update(
+                sqlLoader.load("jobs/insert-job.sql"),
+                new MapSqlParameterSource()
+                        .addValue("jobId", jobId)
+                        .addValue("submissionId", submissionId)
+                        .addValue("status", initialStatus.name())
+                        .addValue("queuedAt", queuedAt == null ? null : timestamp(queuedAt))
+                        .addValue("createdAt", timestamp(now))
+                        .addValue("updatedAt", timestamp(now))
         );
 
         if (dueNow) {
@@ -101,19 +101,16 @@ public class JobSubmissionService {
                     new JobQueuedEvent(submissionId, jobId, now)
             );
 
-            jdbcTemplate.update("""
-                    INSERT INTO outbox_events (
-                        id, aggregate_type, aggregate_id, event_type, topic, payload, status,
-                        publish_attempts, available_at, created_at
-                    ) VALUES (?, 'job', ?, 'job.queued', ?, ?, ?, 0, ?, ?)
-                    """,
-                    eventId,
-                    jobId,
-                    TopicNames.JOB_QUEUED,
-                    jsonb(envelope),
-                    OutboxStatus.PENDING.name(),
-                    now,
-                    now
+            jdbcTemplate.update(
+                    sqlLoader.load("jobs/insert-job-queued-outbox.sql"),
+                    new MapSqlParameterSource()
+                            .addValue("eventId", eventId)
+                            .addValue("jobId", jobId)
+                            .addValue("topic", TopicNames.JOB_QUEUED)
+                            .addValue("payload", jsonbMapper.toJsonb(envelope))
+                            .addValue("status", OutboxStatus.PENDING.name())
+                            .addValue("availableAt", timestamp(now))
+                            .addValue("createdAt", timestamp(now))
             );
         }
 
@@ -121,18 +118,17 @@ public class JobSubmissionService {
     }
 
     public List<JobSummary> listRecent() {
-        return jdbcTemplate.query("""
-                SELECT j.id, s.name, s.image, s.command, j.status, j.queued_at, j.started_at, j.finished_at
-                FROM jobs j
-                JOIN job_submissions s ON s.id = j.submission_id
-                ORDER BY j.created_at DESC
-                LIMIT 100
-                """,
+        return jdbcTemplate.query(
+                sqlLoader.load("jobs/list-recent.sql"),
+                new MapSqlParameterSource(),
                 (resultSet, rowNumber) -> new JobSummary(
                         resultSet.getObject("id", UUID.class),
                         resultSet.getString("name"),
                         resultSet.getString("image"),
                         resultSet.getString("command"),
+                        resultSet.getString("preferred_region"),
+                        resultSet.getString("region_mode"),
+                        resultSet.getInt("priority"),
                         resultSet.getString("status"),
                         instant(resultSet.getTimestamp("queued_at")),
                         instant(resultSet.getTimestamp("started_at")),
@@ -142,16 +138,9 @@ public class JobSubmissionService {
     }
 
     public JobDetail get(UUID jobId) {
-        List<JobDetail> results = jdbcTemplate.query("""
-                SELECT
-                    j.id, j.submission_id, s.name, s.image, s.command, s.preferred_region, s.region_mode,
-                    s.requested_cpu, s.requested_memory_mb, s.requested_vram_mb, s.priority,
-                    s.timeout_seconds, s.max_retries, s.scheduled_for, j.status, j.retry_count,
-                    j.next_retry_at, j.queued_at, j.routed_at, j.started_at, j.finished_at, j.last_error
-                FROM jobs j
-                JOIN job_submissions s ON s.id = j.submission_id
-                WHERE j.id = ?
-                """,
+        List<JobDetail> results = jdbcTemplate.query(
+                sqlLoader.load("jobs/get-detail.sql"),
+                new MapSqlParameterSource("jobId", jobId),
                 (resultSet, rowNumber) -> new JobDetail(
                         resultSet.getObject("id", UUID.class),
                         resultSet.getObject("submission_id", UUID.class),
@@ -175,8 +164,7 @@ public class JobSubmissionService {
                         instant(resultSet.getTimestamp("started_at")),
                         instant(resultSet.getTimestamp("finished_at")),
                         resultSet.getString("last_error")
-                ),
-                jobId
+                )
         );
 
         return results.stream()
@@ -192,15 +180,8 @@ public class JobSubmissionService {
         return timestamp == null ? null : timestamp.toInstant();
     }
 
-    private PGobject jsonb(Object value) {
-        try {
-            PGobject object = new PGobject();
-            object.setType("jsonb");
-            object.setValue(objectMapper.writeValueAsString(value == null ? Map.of() : value));
-            return object;
-        } catch (JsonProcessingException | SQLException ex) {
-            throw new IllegalArgumentException("Failed to create JSONB value", ex);
-        }
+    private Timestamp timestamp(Instant instant) {
+        return Timestamp.from(instant);
     }
 }
 

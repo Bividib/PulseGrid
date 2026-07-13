@@ -73,6 +73,64 @@ class WorkerRegistryTest {
     }
 
     @Test
+    void liveSnapshotsForClusterReturnsFreshInternalSnapshots() {
+        registry.recordHeartbeat(heartbeat(1, NOW, 2));
+
+        List<WorkerSnapshot> snapshots = registry.liveSnapshotsForCluster(CLUSTER_ID);
+
+        assertThat(snapshots)
+                .singleElement()
+                .satisfies(snapshot -> {
+                    assertThat(snapshot.workerId()).isEqualTo(WORKER_ID);
+                    assertThat(snapshot.availableCpu()).isEqualTo(2);
+                    assertThat(snapshot.receivedAt()).isEqualTo(NOW);
+                });
+    }
+
+    @Test
+    void liveSnapshotsForClusterExcludesStaleWorkers() {
+        registry.recordHeartbeat(heartbeat(1, NOW, 2));
+        clock.advance(Duration.ofSeconds(11));
+
+        assertThat(registry.liveSnapshotsForCluster(CLUSTER_ID)).isEmpty();
+    }
+
+    @Test
+    void staleHealthyWorkerBecomesSuspectOnce() {
+        registry.recordHeartbeat(heartbeat(1, NOW, 2));
+
+        clock.advance(Duration.ofSeconds(11));
+        List<WorkerSnapshot> transitions = registry.markStaleWorkers();
+        List<WorkerSnapshot> repeatedTransitions = registry.markStaleWorkers();
+
+        assertThat(transitions)
+                .hasSize(1)
+                .first()
+                .extracting(WorkerSnapshot::status)
+                .isEqualTo(WorkerStatus.SUSPECT);
+        assertThat(registry.get(WORKER_ID).status()).isEqualTo(WorkerStatus.SUSPECT);
+        assertThat(repeatedTransitions).isEmpty();
+    }
+
+    @Test
+    void healthyWorkerWithoutReceiptTimeDoesNotBecomeSuspect() {
+        WorkerRegistry registry = registry(clock, WorkerStatus.HEALTHY);
+
+        assertThat(registry.markStaleWorkers()).isEmpty();
+        assertThat(registry.get(WORKER_ID).status()).isEqualTo(WorkerStatus.HEALTHY);
+    }
+
+    @Test
+    void staleNonHealthyWorkerDoesNotTransition() {
+        WorkerRegistry drainingRegistry = registry(clock, WorkerStatus.DRAINING);
+        drainingRegistry.recordHeartbeat(heartbeat(1, NOW, 2));
+        clock.advance(Duration.ofSeconds(11));
+
+        assertThat(drainingRegistry.markStaleWorkers()).isEmpty();
+        assertThat(drainingRegistry.get(WORKER_ID).status()).isEqualTo(WorkerStatus.DRAINING);
+    }
+
+    @Test
     void replacementSessionCanRestartSequenceAfterExistingSessionIsStale() {
         registry.recordHeartbeat(heartbeat(5, NOW, 1));
         UUID replacementSession = UUID.fromString("30000000-0000-0000-0000-000000000002");
@@ -117,12 +175,16 @@ class WorkerRegistryTest {
     }
 
     private WorkerRegistry registry(Clock clock) {
+        return registry(clock, WorkerStatus.REGISTERED);
+    }
+
+    private WorkerRegistry registry(Clock clock, WorkerStatus status) {
         ConfiguredWorker worker = new ConfiguredWorker(
                 WORKER_ID,
                 CLUSTER_ID,
                 "worker-eu-a",
                 "eu",
-                WorkerStatus.REGISTERED,
+                status,
                 2,
                 2048,
                 null,

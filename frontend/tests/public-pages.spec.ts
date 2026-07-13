@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route("**/api/jobs", (route) => route.fulfill({ contentType: "application/json", json: [] }));
+  await page.route("**/api/clusters", (route) => route.fulfill({ contentType: "application/json", json: [] }));
+  await page.route("**/api/workers", (route) => route.fulfill({ contentType: "application/json", json: [] }));
   await page.routeWebSocket("**/ws", (socket) => socket.close());
 });
 

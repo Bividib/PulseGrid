@@ -16,6 +16,7 @@ public record AttemptCompletedEvent(
         int exitCode,
         String stdoutPath,
         String stderrPath,
+        String artifactDir,
         Instant finishedAt
 ) {
     public AttemptCompletedEvent {

@@ -1,8 +1,12 @@
 package com.pulsegrid.controlplane.outbox;
 
+import com.pulsegrid.controlplane.persistence.SqlLoader;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.core.io.DefaultResourceLoader;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -19,10 +23,11 @@ import static org.mockito.Mockito.verify;
 class OutboxStoreTest {
     private static final Instant NOW = Instant.parse("2026-06-20T12:00:00Z");
 
-    private final JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+    private final NamedParameterJdbcTemplate jdbcTemplate = mock(NamedParameterJdbcTemplate.class);
     private final OutboxProperties properties = properties();
     private final OutboxStore store = new OutboxStore(
             jdbcTemplate,
+            new SqlLoader(new DefaultResourceLoader()),
             properties,
             Clock.fixed(NOW, ZoneOffset.UTC)
     );
@@ -33,11 +38,11 @@ class OutboxStoreTest {
 
         store.markPublishFailed(id, 1, "connection refused");
 
-        Object[] arguments = capturedUpdateArguments();
-        assertThat(arguments[0]).isEqualTo("FAILED");
-        assertThat(arguments[1]).isEqualTo(Timestamp.from(NOW.plusSeconds(4)));
-        assertThat(arguments[2]).isEqualTo("connection refused");
-        assertThat(arguments[3]).isEqualTo(id);
+        MapSqlParameterSource arguments = capturedUpdateArguments();
+        assertThat(arguments.getValue("status")).isEqualTo("FAILED");
+        assertThat(arguments.getValue("availableAt")).isEqualTo(Timestamp.from(NOW.plusSeconds(4)));
+        assertThat(arguments.getValue("lastError")).isEqualTo("connection refused");
+        assertThat(arguments.getValue("id")).isEqualTo(id);
     }
 
     @Test
@@ -46,9 +51,9 @@ class OutboxStoreTest {
 
         store.markPublishFailed(id, 2, "still unavailable");
 
-        Object[] arguments = capturedUpdateArguments();
-        assertThat(arguments[0]).isEqualTo("DEAD_LETTER");
-        assertThat(arguments[3]).isEqualTo(id);
+        MapSqlParameterSource arguments = capturedUpdateArguments();
+        assertThat(arguments.getValue("status")).isEqualTo("DEAD_LETTER");
+        assertThat(arguments.getValue("id")).isEqualTo(id);
     }
 
     @Test
@@ -58,22 +63,22 @@ class OutboxStoreTest {
 
         store.markPublishFailed(id, 10, "long outage");
 
-        Object[] arguments = capturedUpdateArguments();
-        assertThat(arguments[1]).isEqualTo(Timestamp.from(NOW.plusSeconds(10)));
+        MapSqlParameterSource arguments = capturedUpdateArguments();
+        assertThat(arguments.getValue("availableAt")).isEqualTo(Timestamp.from(NOW.plusSeconds(10)));
     }
 
     @Test
     void longBrokerErrorsAreBoundedBeforePersistence() {
         store.markPublishFailed(UUID.randomUUID(), 0, "x".repeat(2500));
 
-        Object[] arguments = capturedUpdateArguments();
-        assertThat((String) arguments[2]).hasSize(2000);
+        MapSqlParameterSource arguments = capturedUpdateArguments();
+        assertThat((String) arguments.getValue("lastError")).hasSize(2000);
     }
 
-    private Object[] capturedUpdateArguments() {
-        ArgumentCaptor<Object[]> captor = ArgumentCaptor.forClass(Object[].class);
+    private MapSqlParameterSource capturedUpdateArguments() {
+        ArgumentCaptor<SqlParameterSource> captor = ArgumentCaptor.forClass(SqlParameterSource.class);
         verify(jdbcTemplate).update(anyString(), captor.capture());
-        return captor.getValue();
+        return (MapSqlParameterSource) captor.getValue();
     }
 
     private OutboxProperties properties() {

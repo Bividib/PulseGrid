@@ -1,6 +1,7 @@
 package com.pulsegrid.controlplane.cluster.registry;
 
 import com.pulsegrid.common.domain.WorkerStatus;
+import com.pulsegrid.common.resources.ResourceProfile;
 
 import java.time.Instant;
 import java.util.Map;
@@ -41,9 +42,47 @@ public record WorkerSnapshot(
                 worker.totalMemoryMb(),
                 worker.totalVramMb(),
                 null,
-                Map.copyOf(worker.tags()),
+                copyTags(worker.tags()),
                 null,
                 null
         );
+    }
+
+    public static WorkerSnapshot withStatus(WorkerSnapshot snapshot, WorkerStatus status) {
+        return new WorkerSnapshot(
+                snapshot.workerId(),
+                snapshot.workerSessionId(),
+                snapshot.clusterId(),
+                snapshot.workerName(),
+                snapshot.region(),
+                snapshot.heartbeatSequence(),
+                status,
+                snapshot.totalCpu(),
+                snapshot.totalMemoryMb(),
+                snapshot.totalVramMb(),
+                snapshot.availableCpu(),
+                snapshot.availableMemoryMb(),
+                snapshot.availableVramMb(),
+                snapshot.runningAttemptId(),
+                copyTags(snapshot.tags()),
+                snapshot.observedAt(),
+                snapshot.receivedAt()
+        );
+    }
+
+    private static Map<String, String> copyTags(Map<String, String> tags) {
+        return Map.copyOf(tags == null ? Map.of() : tags);
+    }
+
+    public ResourceProfile totalResources() {
+        return ResourceProfile.of(totalCpu, totalMemoryMb, totalVramMb);
+    }
+
+    public ResourceProfile availableResources() {
+        return ResourceProfile.of(availableCpu, availableMemoryMb, availableVramMb);
+    }
+
+    public int runningAttempts() {
+        return runningAttemptId == null ? 0 : 1;
     }
 }

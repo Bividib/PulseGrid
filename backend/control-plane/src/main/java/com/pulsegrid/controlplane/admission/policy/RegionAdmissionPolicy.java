@@ -1,6 +1,5 @@
 package com.pulsegrid.controlplane.admission.policy;
 
-import com.pulsegrid.common.domain.RegionMode;
 import com.pulsegrid.controlplane.admission.AdmissionViolation;
 import com.pulsegrid.controlplane.admission.ClusterCapacity;
 import com.pulsegrid.controlplane.admission.ClusterCapacityCatalog;
@@ -21,17 +20,16 @@ public class RegionAdmissionPolicy implements JobAdmissionPolicy {
 
     @Override
     public List<AdmissionViolation> evaluate(JobSubmissionRequest request) {
+        var regionConstraint = request.regionConstraint();
         String preferredRegion = request.preferredRegion();
-        boolean regionMissing = preferredRegion == null || preferredRegion.isBlank();
-
-        if (request.regionMode() == RegionMode.REQUIRE && regionMissing) {
+        if (regionConstraint.missingRequiredRegion()) {
             return List.of(new AdmissionViolation(
                     "preferredRegion",
                     "PREFERRED_REGION_REQUIRED",
                     "A preferred region is required when region mode is REQUIRE."
             ));
         }
-        if (regionMissing) {
+        if (!regionConstraint.hasPreferredRegion()) {
             return List.of();
         }
 

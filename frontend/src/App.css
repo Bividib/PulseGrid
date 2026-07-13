@@ -202,9 +202,9 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .status-badge { width: fit-content; min-height: 27px; padding: 0 10px; border: 1px solid; border-radius: 6px; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 620; white-space: nowrap; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .status-running, .status-succeeded, .status-healthy { color: #008b66; border-color: #bfe9dc; background: #f7fdfb; }
-.status-queued, .status-degraded { color: #f39800; border-color: #f7dba7; background: #fffaf2; }
-.status-failed { color: #ef2938; border-color: #ffc9cf; background: #fff8f8; }
-.status-cancelled, .status-offline { color: #68768d; border-color: #dce2e9; background: #f7f9fb; }
+.status-queued, .status-created, .status-routed, .status-scheduled, .status-starting, .status-retrying, .status-degraded, .status-suspect, .status-draining { color: #f39800; border-color: #f7dba7; background: #fffaf2; }
+.status-failed, .status-timed-out, .status-dead-letter, .status-unhealthy { color: #ef2938; border-color: #ffc9cf; background: #fff8f8; }
+.status-cancelled, .status-cancel-requested, .status-offline, .status-registered { color: #68768d; border-color: #dce2e9; background: #f7f9fb; }
 .progress-track { height: 6px; background: #e9edf2; border-radius: 5px; overflow: hidden; margin-top: 7px; width: 100%; min-width: 75px; }
 .progress-fill { display: block; height: 100%; background: var(--green); border-radius: inherit; }
 .progress-fill.warning { background: #f6a10b; }
@@ -263,6 +263,9 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .create-panel { padding: 30px; }
 .section-heading h2, .section-heading p { margin: 0; }
 .section-heading p { margin-top: 7px; color: var(--muted); font-size: 13px; }
+.inline-error, .inline-success { border-radius: 8px; padding: 11px 12px; margin: 18px 0 0; font-weight: 650; font-size: 13px; }
+.inline-error { color: #b4232d; border: 1px solid #ffc9cf; background: #fff8f8; }
+.inline-success { color: #007a58; border: 1px solid #bfe9dc; background: #f7fdfb; }
 .form-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px 34px; margin-top: 30px; }
 .form-grid label, .toggle-grid label, .token-field { display: grid; gap: 9px; font-size: 13px; font-weight: 570; }
 .form-grid input, .form-grid select, .toggle-grid select, .token-field input {
