@@ -88,8 +88,10 @@ export type Cluster = {
   status: string;
   totalCpu?: number;
   totalMemoryMb?: number;
+  totalVramMb?: number | null;
   availableCpu?: number;
   availableMemoryMb?: number;
+  availableVramMb?: number | null;
   queueDepth: number;
   healthyWorkerCount: number;
   runningAttemptCount: number;
@@ -112,10 +114,16 @@ export type Worker = {
   availableMemoryMb: number;
   tags: Record<string, string>;
   receivedAt?: string;
+  observedAt?: string;
+  workerSessionId?: string;
+  heartbeatSequence?: number;
+  totalVramMb?: number | null;
+  availableVramMb?: number | null;
 };
 export type Settings = {
   defaultPreferredRegion: string | null;
   defaultRegionMode: string;
   defaultTimeoutSeconds: number;
   defaultMaxRetries: number;
+  theme?: "light" | "dark" | "system";
 };

@@ -10,6 +10,7 @@ import com.pulsegrid.common.messaging.MessageTypes;
 import com.pulsegrid.common.messaging.TopicNames;
 import com.pulsegrid.common.messaging.commands.RunAttemptCommand;
 import com.pulsegrid.worker.artifacts.AttemptArtifactPaths;
+import com.solacesystems.jms.SupportedProperty;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jms.core.JmsTemplate;
@@ -124,6 +125,8 @@ public class JmsAttemptLifecyclePublisher implements AttemptLifecyclePublisher {
                         message.setStringProperty("pulsegrid_correlation_id", envelope.correlationId().toString());
                         message.setStringProperty("pulsegrid_message_type", envelope.eventType());
                         message.setStringProperty("pulsegrid_message_version", envelope.version());
+                        message.setBooleanProperty(
+                                SupportedProperty.SOLACE_JMS_PROP_DEAD_MSG_QUEUE_ELIGIBLE, true);
                         return message;
                     }
             );

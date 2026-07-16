@@ -95,6 +95,32 @@ class JdbcJobRuntimeReaderTest {
                 .hasMessageContaining("outside configured artifact root");
     }
 
+    @Test
+    void downloadRejectsStoredTraversal() {
+        JdbcJobRuntimeReader reader = reader(artifactRoot.getParent().resolve("outside.log").toString());
+
+        assertThatThrownBy(() -> reader.downloadLog(USER_ID, JOB_ID, ATTEMPT_ID, "stdout"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("outside configured artifact root");
+    }
+
+    @Test
+    void downloadIsBoundedToTenMiBAndReportsTruncation() throws Exception {
+        Path log = artifactRoot.resolve("large-download.log");
+        try (var channel = java.nio.channels.FileChannel.open(log,
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE)) {
+            channel.position(10L * 1024 * 1024 + 127);
+            channel.write(java.nio.ByteBuffer.wrap(new byte[] { 1 }));
+        }
+        JdbcJobRuntimeReader reader = reader(log.toString());
+
+        JobLogDownload download = reader.downloadLog(USER_ID, JOB_ID, ATTEMPT_ID, "stderr");
+
+        assertThat(download.bytes()).isEqualTo(10L * 1024 * 1024);
+        assertThat(download.truncated()).isTrue();
+        assertThat(download.path()).isEqualTo(log.toAbsolutePath().normalize());
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private JdbcJobRuntimeReader reader(String storedPath) {
         NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);

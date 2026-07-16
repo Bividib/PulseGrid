@@ -13,6 +13,7 @@ import com.pulsegrid.controlplane.jobs.JobPage;
 import com.pulsegrid.controlplane.jobs.JobListQuery;
 import com.pulsegrid.controlplane.jobs.JobSubmissionResult;
 import com.pulsegrid.controlplane.jobs.JobSubmissionService;
+import com.pulsegrid.controlplane.jobs.TagSuggestions;
 import jakarta.validation.Valid;
 import com.pulsegrid.controlplane.auth.PulseGridPrincipal;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -25,12 +26,20 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.validation.annotation.Validated;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 
 import java.util.List;
 import java.util.UUID;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import java.nio.file.Files;
 
 @RestController
 @RequestMapping("/api/jobs")
+@Validated
 public class JobController {
     private final JobSubmissionService jobSubmissionService;
     private final JobCancellationService jobCancellationService;
@@ -67,6 +76,16 @@ public class JobController {
         return jobSubmissionService.get(principal.userId(), jobId);
     }
 
+    @GetMapping("/tag-suggestions")
+    public TagSuggestions tagSuggestions(
+            @AuthenticationPrincipal PulseGridPrincipal principal,
+            @RequestParam(defaultValue = "") String query,
+            @RequestParam(defaultValue = "30") @Min(1) @Max(100) int limit
+    ) {
+        if (query.length() > 80) throw new IllegalArgumentException("Tag suggestion query is too long.");
+        return jobSubmissionService.tagSuggestions(principal.userId(), query, limit);
+    }
+
     @GetMapping("/{jobId}/attempts")
     public List<JobAttemptView> attempts(@AuthenticationPrincipal PulseGridPrincipal principal, @PathVariable UUID jobId) {
         jobSubmissionService.get(principal.userId(), jobId);
@@ -89,6 +108,18 @@ public class JobController {
     ) {
         jobSubmissionService.get(principal.userId(), jobId);
         return jobRuntimeReader.tailLog(principal.userId(), jobId, attemptId, stream, maxLines);
+    }
+
+    @GetMapping("/{jobId}/attempts/{attemptId}/logs/{stream}/download")
+    public ResponseEntity<StreamingResponseBody> downloadLog(@AuthenticationPrincipal PulseGridPrincipal principal,
+            @PathVariable UUID jobId,@PathVariable UUID attemptId,@PathVariable String stream) {
+        jobSubmissionService.get(principal.userId(),jobId);
+        var download=jobRuntimeReader.downloadLog(principal.userId(),jobId,attemptId,stream);
+        String filename="pulsegrid-"+jobId.toString().substring(0,8)+"-"+attemptId.toString().substring(0,8)+"-"+download.stream()+".log";
+        StreamingResponseBody body=output->{try(var input=Files.newInputStream(download.path())){byte[] buffer=new byte[8192];long remaining=download.bytes();while(remaining>0){int read=input.read(buffer,0,(int)Math.min(buffer.length,remaining));if(read<0)break;output.write(buffer,0,read);remaining-=read;}}};
+        return ResponseEntity.ok().contentType(MediaType.TEXT_PLAIN).contentLength(download.bytes())
+                .header("Content-Disposition","attachment; filename=\""+filename+"\"")
+                .header("X-PulseGrid-Truncated",Boolean.toString(download.truncated())).body(body);
     }
 
     @PostMapping("/{jobId}/cancel")

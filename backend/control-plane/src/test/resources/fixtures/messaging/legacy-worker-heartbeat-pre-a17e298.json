@@ -1,0 +1,12 @@
+{
+  "workerId": "worker-eu-a",
+  "region": "eu",
+  "heartbeatSequence": 41,
+  "status": "HEALTHY",
+  "availableCpu": 2,
+  "availableMemoryMb": 2048,
+  "availableVramMb": null,
+  "runningAttemptId": null,
+  "tags": { "tier": "small" },
+  "observedAt": "2026-06-20T12:00:00Z"
+}

@@ -1,0 +1,24 @@
+{
+  "eventId": "60000000-0000-0000-0000-000000000001",
+  "eventType": "worker.heartbeat",
+  "version": "v1",
+  "correlationId": "20000000-0000-0000-0000-000000000001",
+  "occurredAt": "2026-06-20T12:00:00Z",
+  "payload": {
+    "workerId": "20000000-0000-0000-0000-000000000001",
+    "workerSessionId": "30000000-0000-0000-0000-000000000001",
+    "workerName": "worker-eu-a",
+    "region": "eu",
+    "heartbeatSequence": 42,
+    "status": "HEALTHY",
+    "totalCpu": 2,
+    "totalMemoryMb": 2048,
+    "totalVramMb": null,
+    "availableCpu": 2,
+    "availableMemoryMb": 2048,
+    "availableVramMb": null,
+    "runningAttemptId": null,
+    "tags": { "tier": "small" },
+    "observedAt": "2026-06-20T12:00:00Z"
+  }
+}

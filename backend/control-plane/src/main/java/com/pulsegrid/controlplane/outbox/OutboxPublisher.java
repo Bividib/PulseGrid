@@ -9,6 +9,7 @@ import org.springframework.jms.core.JmsTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
+import com.solacesystems.jms.SupportedProperty;
 
 @Service
 @ConditionalOnProperty(name = "pulsegrid.outbox.enabled", havingValue = "true")
@@ -49,6 +50,8 @@ public class OutboxPublisher {
                 jmsMessage.setStringProperty("pulsegrid_correlation_id", message.correlationId().toString());
                 jmsMessage.setStringProperty("pulsegrid_message_type", message.eventType());
                 jmsMessage.setStringProperty("pulsegrid_message_version", "v1");
+                jmsMessage.setBooleanProperty(
+                        SupportedProperty.SOLACE_JMS_PROP_DEAD_MSG_QUEUE_ELIGIBLE, true);
                 return jmsMessage;
             });
             outboxStore.markPublished(message.id());

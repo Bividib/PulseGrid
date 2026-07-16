@@ -8,6 +8,7 @@ public final class MessageTypes {
     public static final String RUN_ATTEMPT = "command.worker.run-attempt";
     public static final String CANCEL_CLUSTER_ATTEMPT = "command.cluster.cancel-attempt";
     public static final String CANCEL_WORKER_ATTEMPT = "command.worker.cancel-attempt";
+    public static final String RESTART_WORKER = "command.worker.restart";
     public static final String WORKER_HEARTBEAT = "worker.heartbeat";
     public static final String ATTEMPT_STARTED = "attempt.started";
     public static final String ATTEMPT_COMPLETED = "attempt.completed";

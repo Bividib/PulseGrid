@@ -29,6 +29,7 @@ public class WorkerStatusStore implements WorkerStatusWriter {
                 sqlLoader.load("workers/persist-status-transition.sql"),
                 new MapSqlParameterSource()
                         .addValue("status", snapshot.status().name())
+                        .addValue("workerSessionId", snapshot.workerSessionId())
                         .addValue("lastSeenAt", receivedAt)
                         .addValue("statusChanged", statusChanged)
                         .addValue("lastStatusChangeAt", Timestamp.from(updatedAt))

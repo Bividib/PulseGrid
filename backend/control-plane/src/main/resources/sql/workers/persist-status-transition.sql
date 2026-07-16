@@ -1,5 +1,6 @@
 UPDATE workers
 SET status = :status,
+    worker_session_id = :workerSessionId,
     last_seen_at = :lastSeenAt,
     last_status_change_at = CASE
         WHEN :statusChanged THEN :lastStatusChangeAt

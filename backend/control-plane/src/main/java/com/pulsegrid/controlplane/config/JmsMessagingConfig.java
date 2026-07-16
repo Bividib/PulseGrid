@@ -4,7 +4,6 @@ import com.solacesystems.jms.SolConnectionFactory;
 import com.solacesystems.jms.SolConnectionFactoryImpl;
 import jakarta.jms.ConnectionFactory;
 import jakarta.jms.DeliveryMode;
-import jakarta.jms.Session;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -15,6 +14,7 @@ import org.springframework.jms.annotation.EnableJms;
 import org.springframework.jms.config.DefaultJmsListenerContainerFactory;
 import org.springframework.jms.connection.CachingConnectionFactory;
 import org.springframework.jms.core.JmsTemplate;
+import com.pulsegrid.common.messaging.SafeJmsListenerErrorHandler;
 
 @Configuration
 @EnableJms
@@ -38,6 +38,7 @@ public class JmsMessagingConfig {
         connectionFactory.setReconnectRetries(-1);
         connectionFactory.setReconnectRetryWaitInMillis(3000);
         connectionFactory.setRespectTTL(true);
+        connectionFactory.setDirectTransport(false);
         return connectionFactory;
     }
 
@@ -59,9 +60,10 @@ public class JmsMessagingConfig {
         DefaultJmsListenerContainerFactory factory = new DefaultJmsListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
         factory.setPubSubDomain(false);
-        factory.setSessionAcknowledgeMode(Session.AUTO_ACKNOWLEDGE);
+        factory.setSessionTransacted(true);
         factory.setConcurrency("1-3");
         factory.setRecoveryInterval(5000L);
+        factory.setErrorHandler(new SafeJmsListenerErrorHandler());
         return factory;
     }
 

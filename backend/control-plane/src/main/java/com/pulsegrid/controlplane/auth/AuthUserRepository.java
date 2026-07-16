@@ -24,10 +24,14 @@ public class AuthUserRepository implements UserDetailsService {
     }
 
     public Optional<PulseGridPrincipal> findByEmail(String email) {
+        return findByNormalizedEmail(normalize(email));
+    }
+
+    public Optional<PulseGridPrincipal> findByNormalizedEmail(String normalizedEmail) {
         List<PulseGridPrincipal> rows = jdbc.query("""
                 SELECT id, display_name, email, password_hash, avatar_url
                 FROM users WHERE lower(email) = :email
-                """, new MapSqlParameterSource("email", normalize(email)), (rs, row) -> new PulseGridPrincipal(
+                """, new MapSqlParameterSource("email", normalizedEmail), (rs, row) -> new PulseGridPrincipal(
                 rs.getObject("id", UUID.class), rs.getString("display_name"), rs.getString("email"),
                 rs.getString("password_hash"), rs.getString("avatar_url")));
         return rows.stream().findFirst();
@@ -62,34 +66,34 @@ public class AuthUserRepository implements UserDetailsService {
                 rs.getObject("id",UUID.class),rs.getString("display_name"),rs.getString("email"),rs.getString("password_hash"),rs.getString("avatar_url"))).stream().findFirst();
     }
 
-    public PulseGridPrincipal createOAuth(String displayName,String email,String avatarUrl) {
+    public PulseGridPrincipal createOAuth(String displayName, String normalizedEmail, String avatarUrl) {
         UUID candidateId = UUID.randomUUID();
-        String normalized = normalize(email);
-        PulseGridPrincipal user = jdbc.query("""
+        jdbc.update("""
                 INSERT INTO users(id, username, email, password_hash, display_name, avatar_url)
                 VALUES (:id, :username, :email, null, :name, :avatar)
-                ON CONFLICT (lower(email)) DO UPDATE SET email = excluded.email
-                RETURNING id, display_name, email, password_hash, avatar_url
+                ON CONFLICT DO NOTHING
                 """, new MapSqlParameterSource()
                 .addValue("id", candidateId)
                 .addValue("username", "oauth-" + candidateId)
-                .addValue("email", normalized)
+                .addValue("email", normalizedEmail)
                 .addValue("name", displayName)
-                .addValue("avatar", avatarUrl), (rs, row) -> new PulseGridPrincipal(
-                rs.getObject("id", UUID.class), rs.getString("display_name"), rs.getString("email"),
-                rs.getString("password_hash"), rs.getString("avatar_url"))).getFirst();
+                .addValue("avatar", avatarUrl));
+        PulseGridPrincipal user = findByNormalizedEmail(normalizedEmail)
+                .orElseThrow(() -> new IllegalStateException("OAuth user insert did not converge."));
         jdbc.update("INSERT INTO user_settings(user_id) VALUES (:id) ON CONFLICT (user_id) DO NOTHING",
                 new MapSqlParameterSource("id", user.userId()));
         return user;
     }
 
-    public void linkOAuth(UUID userId,String provider,String subject,String email) {
+    public void linkOAuth(UUID userId, String provider, String subject, String normalizedEmail) {
         jdbc.update("""
                 INSERT INTO oauth_accounts(id,user_id,provider,provider_subject,provider_email)
                 VALUES (:id,:userId,:provider,:subject,:email)
                 ON CONFLICT (provider, provider_subject) DO NOTHING
                 """,
-                new MapSqlParameterSource().addValue("id",UUID.randomUUID()).addValue("userId",userId).addValue("provider",provider).addValue("subject",subject).addValue("email",normalize(email)));
+                new MapSqlParameterSource().addValue("id", UUID.randomUUID()).addValue("userId", userId)
+                        .addValue("provider", provider).addValue("subject", subject)
+                        .addValue("email", normalizedEmail));
     }
 
     public PulseGridPrincipal updateProfile(UUID id, String displayName, String avatarUrl) {

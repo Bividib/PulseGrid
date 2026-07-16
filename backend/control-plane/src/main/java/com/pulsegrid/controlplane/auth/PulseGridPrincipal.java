@@ -14,7 +14,9 @@ public record PulseGridPrincipal(UUID userId, String displayName, String email, 
     @Serial
     private static final long serialVersionUID = 1L;
 
-    @Override public Collection<? extends GrantedAuthority> getAuthorities() { return List.of(new SimpleGrantedAuthority("ROLE_USER")); }
+    @Override public Collection<? extends GrantedAuthority> getAuthorities() {
+        return List.of(new SimpleGrantedAuthority("ROLE_USER"));
+    }
     @Override public String getPassword() { return passwordHash; }
     @Override public String getUsername() { return email; }
 }

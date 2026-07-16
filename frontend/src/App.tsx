@@ -19,9 +19,17 @@ import {
   WorkerDetailPage,
 } from "./pages/TopologyPages";
 import { SettingsPage } from "./pages/SettingsPage";
+import { MetricsPage } from "./pages/MetricsPage";
 import { NotFoundPage } from "./pages/States";
 import "./styles.css";
+import "./styles/tokens.css";
+import "./styles/components.css";
 import "./pages/PublicPages.css";
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/500.css";
+import "@fontsource/inter/600.css";
+import "@fontsource/inter/700.css";
+import "./styles/reference.css";
 const client = new QueryClient({
   defaultOptions: { queries: { staleTime: 5_000, retry: 1 } },
 });
@@ -45,6 +53,7 @@ const router = createHashRouter([
           { path: "/workers/:workerId", element: <WorkerDetailPage /> },
           { path: "/history", element: <HistoryPage /> },
           { path: "/settings", element: <SettingsPage /> },
+          { path: "/metrics", element: <MetricsPage /> },
         ],
       },
     ],

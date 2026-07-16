@@ -2,7 +2,8 @@ package com.pulsegrid.controlplane.api;
 
 import com.pulsegrid.controlplane.auth.PulseGridPrincipal;
 import com.pulsegrid.controlplane.operational.OperationalQueryService;
-import org.springframework.beans.factory.annotation.Value;
+import com.pulsegrid.controlplane.operational.DashboardSummary;
+import com.pulsegrid.controlplane.scheduler.policy.RuntimeSchedulerPolicyService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -16,17 +17,11 @@ import java.util.UUID;
 @RestController
 public class OperationalQueryController {
     private final OperationalQueryService queries;
-    private final Policies policies;
+    private final RuntimeSchedulerPolicyService runtimePolicies;
 
-    public OperationalQueryController(OperationalQueryService queries,
-            @Value("${pulsegrid.scheduler.job-policy:fifo}") String job,
-            @Value("${pulsegrid.scheduler.cluster-policy:best-fit}") String cluster,
-            @Value("${pulsegrid.scheduler.local-policy:least-loaded}") String local) {
+    public OperationalQueryController(OperationalQueryService queries, RuntimeSchedulerPolicyService runtimePolicies) {
         this.queries = queries;
-        this.policies = new Policies(
-                new PolicyGroup(job, List.of("fifo", "priority-aging", "shortest-job-first", "least-slack")),
-                new PolicyGroup(cluster, List.of("best-fit")),
-                new PolicyGroup(local, List.of("least-loaded", "best-fit", "spread")));
+        this.runtimePolicies = runtimePolicies;
     }
 
     @GetMapping("/api/search")
@@ -41,9 +36,18 @@ public class OperationalQueryController {
         return queries.activity(principal.userId(), limit);
     }
 
+    @GetMapping("/api/dashboard/summary")
+    public DashboardSummary dashboardSummary(@AuthenticationPrincipal PulseGridPrincipal principal) {
+        return queries.dashboardSummary(principal.userId());
+    }
+
     @GetMapping("/api/scheduler/policies")
     public Policies policies() {
-        return policies;
+        var value=runtimePolicies.get();
+        return new Policies(
+                new PolicyGroup(value.jobPolicy(), RuntimeSchedulerPolicyService.JOB_POLICIES.stream().sorted().toList()),
+                new PolicyGroup(value.clusterPolicy(), RuntimeSchedulerPolicyService.CLUSTER_POLICIES.stream().sorted().toList()),
+                new PolicyGroup(value.localPolicy(), RuntimeSchedulerPolicyService.LOCAL_POLICIES.stream().sorted().toList()));
     }
 
     public record SearchItem(UUID id, String label, String kind) {}

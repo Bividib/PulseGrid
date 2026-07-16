@@ -23,6 +23,9 @@ import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.Locale;
+import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.Map;
 
 @Service
 public class JobSubmissionService {
@@ -107,6 +110,16 @@ public class JobSubmissionService {
             );
 
             jdbcTemplate.update(
+                    sqlLoader.load("jobs/insert-job-queued-event.sql"),
+                    new MapSqlParameterSource()
+                            .addValue("eventId", eventId)
+                            .addValue("jobId", jobId)
+                            .addValue("eventType", MessageTypes.JOB_QUEUED)
+                            .addValue("payload", jsonbMapper.toJsonb(Map.of("submissionId", submissionId)))
+                            .addValue("createdAt", timestamp(now))
+            );
+
+            jdbcTemplate.update(
                     sqlLoader.load("jobs/insert-job-queued-outbox.sql"),
                     new MapSqlParameterSource()
                             .addValue("eventId", eventId)
@@ -128,6 +141,34 @@ public class JobSubmissionService {
 
     public JobPage listForCluster(UUID userId, UUID clusterId, JobListQuery query) {
         return list(userId, query, clusterId);
+    }
+
+    public TagSuggestions tagSuggestions(UUID userId, String query, int limit) {
+        String normalizedQuery = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        var parameters = new MapSqlParameterSource()
+                .addValue("userId", userId)
+                .addValue("query", "%" + escapeLike(normalizedQuery) + "%")
+                .addValue("limit", limit * 10);
+        List<java.util.Map.Entry<String, String>> rows = jdbcTemplate.query("""
+                SELECT tag.key, tag.value
+                FROM job_submissions submission
+                CROSS JOIN LATERAL jsonb_each_text(submission.tags) tag
+                WHERE submission.user_id = :userId
+                  AND (:query = '%%' OR lower(tag.key) LIKE :query ESCAPE '\\'
+                       OR lower(tag.value) LIKE :query ESCAPE '\\')
+                GROUP BY tag.key, tag.value
+                ORDER BY tag.key, tag.value
+                LIMIT :limit
+                """, parameters, (resultSet, rowNumber) ->
+                java.util.Map.entry(resultSet.getString("key"), resultSet.getString("value")));
+        List<String> keys = new ArrayList<>();
+        LinkedHashMap<String, List<String>> values = new LinkedHashMap<>();
+        for (var row : rows) {
+            if (!keys.contains(row.getKey()) && keys.size() < limit) keys.add(row.getKey());
+            List<String> keyValues = values.computeIfAbsent(row.getKey(), ignored -> new ArrayList<>());
+            if (keyValues.size() < limit) keyValues.add(row.getValue());
+        }
+        return new TagSuggestions(keys, values);
     }
 
     private JobPage list(UUID userId, JobListQuery query, UUID exactClusterId) {
