@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @Component
 public class WorkerRegistry {
     private final Map<UUID, WorkerSnapshot> workers = new ConcurrentHashMap<>();
+    private final Map<UUID, RestartFence> restartFences = new ConcurrentHashMap<>();
     private final WorkerRegistryProperties properties;
     private final Clock clock;
 
@@ -64,18 +65,27 @@ public class WorkerRegistry {
             requireMatchingIdentity(current, event);
             requireValidCapacity(event);
 
+            RestartFence restartFence = restartFences.get(workerId);
             boolean sameSession = event.workerSessionId().equals(current.workerSessionId());
             boolean currentSessionActive = current.workerSessionId() != null && !isStale(current, receivedAt);
-            if ((!sameSession && currentSessionActive)
+            boolean replacementForRestart = restartFence != null
+                    && !java.util.Objects.equals(event.workerSessionId(), restartFence.baselineSessionId());
+            if ((!sameSession && currentSessionActive && !replacementForRestart)
                     || (sameSession && event.heartbeatSequence() <= current.heartbeatSequence())) {
                 result.set(WorkerRegistryUpdate.ignored(current));
                 return current;
             }
 
             WorkerStatus reportedStatus = WorkerStatus.valueOf(event.status());
-            WorkerStatus effectiveStatus = current.status() == WorkerStatus.DRAINING
+            boolean heartbeatFromFencedSession = restartFence != null
+                    && java.util.Objects.equals(event.workerSessionId(), restartFence.baselineSessionId());
+            WorkerStatus effectiveStatus = heartbeatFromFencedSession || current.status() == WorkerStatus.DRAINING
                     ? WorkerStatus.DRAINING
                     : reportedStatus;
+            if (replacementForRestart) {
+                effectiveStatus = reportedStatus;
+                restartFences.remove(workerId, restartFence);
+            }
             WorkerSnapshot updated = new WorkerSnapshot(
                     current.workerId(),
                     event.workerSessionId(),
@@ -100,6 +110,28 @@ public class WorkerRegistry {
         });
 
         return result.get();
+    }
+
+    public WorkerSnapshot fenceForRestart(UUID workerId, UUID baselineSessionId) {
+        return workers.compute(workerId, (id, current) -> {
+            if (current == null) {
+                throw new IllegalArgumentException("Unknown worker " + workerId + ".");
+            }
+            restartFences.put(workerId, new RestartFence(baselineSessionId, current.status()));
+            return WorkerSnapshot.withStatus(current, WorkerStatus.DRAINING);
+        });
+    }
+
+    public void releaseRestartFence(UUID workerId, UUID baselineSessionId) {
+        workers.computeIfPresent(workerId, (id, current) -> {
+            RestartFence fence = restartFences.get(workerId);
+            if (fence == null
+                    || !java.util.Objects.equals(fence.baselineSessionId(), baselineSessionId)
+                    || !restartFences.remove(workerId, fence)) {
+                return current;
+            }
+            return WorkerSnapshot.withStatus(current, fence.previousStatus());
+        });
     }
 
     public List<WorkerView> list() {
@@ -192,4 +224,6 @@ public class WorkerRegistry {
         }
         return available == null || available < 0 || available > total;
     }
+
+    private record RestartFence(UUID baselineSessionId, WorkerStatus previousStatus) {}
 }

@@ -13,7 +13,9 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jms.annotation.EnableJms;
 import org.springframework.jms.config.DefaultJmsListenerContainerFactory;
 import org.springframework.jms.connection.CachingConnectionFactory;
+import org.springframework.jms.connection.JmsTransactionManager;
 import org.springframework.jms.core.JmsTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 import com.pulsegrid.common.messaging.SafeJmsListenerErrorHandler;
 
 @Configuration
@@ -54,13 +56,21 @@ public class JmsMessagingConfig {
     }
 
     @Bean
-    public DefaultJmsListenerContainerFactory jmsListenerContainerFactory(
+    public JmsTransactionManager jmsTransactionManager(
             @Qualifier("solaceConnectionFactory") ConnectionFactory connectionFactory
+    ) {
+        return new JmsTransactionManager(connectionFactory);
+    }
+
+    @Bean
+    public DefaultJmsListenerContainerFactory jmsListenerContainerFactory(
+            @Qualifier("solaceConnectionFactory") ConnectionFactory connectionFactory,
+            @Qualifier("jmsTransactionManager") PlatformTransactionManager transactionManager
     ) {
         DefaultJmsListenerContainerFactory factory = new DefaultJmsListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
         factory.setPubSubDomain(false);
-        factory.setSessionTransacted(true);
+        factory.setTransactionManager(transactionManager);
         factory.setConcurrency("1");
         factory.setRecoveryInterval(5000L);
         factory.setErrorHandler(new SafeJmsListenerErrorHandler());

@@ -233,15 +233,44 @@ class ReleaseBoundaryPostgresIntegrationTest {
         Instant now = Instant.parse("2026-07-16T14:00:00Z");
         jdbc.update("UPDATE workers SET status='HEALTHY',worker_session_id=?,last_seen_at=? WHERE id=?",
                 baselineSession, java.sql.Timestamp.from(now), EUROPE_WORKER);
+        var workerRegistry = org.mockito.Mockito.mock(
+                com.pulsegrid.controlplane.cluster.registry.WorkerRegistry.class);
         var service = new com.pulsegrid.controlplane.operator.WorkerRestartOperationService(
                 new NamedParameterJdbcTemplate(jdbc),
                 new JsonbMapper(new ObjectMapper().findAndRegisterModules()),
-                Clock.fixed(now, java.time.ZoneOffset.UTC));
+                Clock.fixed(now, java.time.ZoneOffset.UTC),
+                workerRegistry);
 
         var operation = service.restart(requester, EUROPE_WORKER);
 
         assertThat(operation.state()).isEqualTo("RUNNING");
-        assertThat(jdbc.queryForObject("SELECT status FROM workers WHERE id=?", String.class, EUROPE_WORKER)).isEqualTo("OFFLINE");
+        org.mockito.Mockito.verify(workerRegistry).fenceForRestart(EUROPE_WORKER, baselineSession);
+        assertThat(jdbc.queryForObject("SELECT status FROM workers WHERE id=?", String.class, EUROPE_WORKER)).isEqualTo("DRAINING");
+        var statusStore = new com.pulsegrid.controlplane.cluster.registry.WorkerStatusStore(
+                new NamedParameterJdbcTemplate(jdbc),
+                new SqlLoader(new org.springframework.core.io.DefaultResourceLoader()),
+                Clock.fixed(now.plusSeconds(1), java.time.ZoneOffset.UTC));
+        statusStore.persistHeartbeat(new com.pulsegrid.controlplane.cluster.registry.WorkerSnapshot(
+                EUROPE_WORKER,
+                baselineSession,
+                EUROPE_CLUSTER,
+                "worker-eu-a",
+                "eu",
+                2,
+                com.pulsegrid.common.domain.WorkerStatus.HEALTHY,
+                2,
+                2048,
+                null,
+                2,
+                2048,
+                null,
+                null,
+                java.util.Map.of(),
+                now.plusSeconds(1),
+                now.plusSeconds(1)
+        ), true);
+        assertThat(jdbc.queryForObject("SELECT status FROM workers WHERE id=?", String.class, EUROPE_WORKER))
+                .isEqualTo("DRAINING");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE aggregate_id=? AND event_type='command.worker.restart'", Integer.class, EUROPE_WORKER)).isEqualTo(1);
         service.finish();
         assertThat(service.get(operation.id()).state()).isEqualTo("RUNNING");

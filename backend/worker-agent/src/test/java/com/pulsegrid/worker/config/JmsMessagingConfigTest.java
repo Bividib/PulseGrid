@@ -43,11 +43,13 @@ class JmsMessagingConfigTest {
     }
 
     @Test
-    void listenerFactoryHasSafeErrorHandler() {
-        var factory = config.jmsListenerContainerFactory(mock(ConnectionFactory.class));
+    void listenerFactoryUsesATransactionManagerAndSafeErrorHandler() {
+        ConnectionFactory connectionFactory = mock(ConnectionFactory.class);
+        var transactionManager = config.jmsTransactionManager(connectionFactory);
+        var factory = config.jmsListenerContainerFactory(connectionFactory, transactionManager);
 
         assertThat(ReflectionTestUtils.getField(factory, "errorHandler"))
                 .isInstanceOf(com.pulsegrid.common.messaging.SafeJmsListenerErrorHandler.class);
-        assertThat(ReflectionTestUtils.getField(factory, "sessionTransacted")).isEqualTo(true);
+        assertThat(ReflectionTestUtils.getField(factory, "transactionManager")).isSameAs(transactionManager);
     }
 }
