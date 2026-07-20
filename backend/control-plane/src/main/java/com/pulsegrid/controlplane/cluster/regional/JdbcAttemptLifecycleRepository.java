@@ -357,6 +357,10 @@ public class JdbcAttemptLifecycleRepository implements AttemptLifecycleRepositor
             String reason,
             Instant failedAt
     ) {
+        // PostgreSQL stores timestamptz at microsecond precision. Keep the
+        // job-level consequence strictly after the attempt event so API order
+        // remains causal instead of falling back to random UUID ordering.
+        Instant followUpAt = failedAt.plusNanos(1_000);
         int nextRetryCount = state.retryCount() + 1;
         if (state.retryCount() < state.maxRetries()) {
             Instant nextRetryAt = failedAt.plus(retryBackoffPolicy.delayForRetry(nextRetryCount));
@@ -366,7 +370,7 @@ public class JdbcAttemptLifecycleRepository implements AttemptLifecycleRepositor
                     "attemptStatus", attemptStatus.name(),
                     "retryCount", nextRetryCount,
                     "nextRetryAt", nextRetryAt.toString()
-            ), failedAt);
+            ), followUpAt);
             insertLifecycleOutbox(state.jobId(), state.attemptId(), MessageTypes.JOB_RETRYING, TopicNames.JOB_RETRYING, Map.of(
                     "jobId", state.jobId(),
                     "attemptId", state.attemptId(),
@@ -374,7 +378,7 @@ public class JdbcAttemptLifecycleRepository implements AttemptLifecycleRepositor
                     "reason", reason,
                     "retryCount", nextRetryCount,
                     "nextRetryAt", nextRetryAt.toString()
-            ), failedAt);
+            ), followUpAt);
             metrics.retryScheduled();
             return new FailureOutcome("Attempt marked " + attemptStatus + "; job scheduled for retry " + nextRetryCount + ".");
         }
@@ -386,7 +390,7 @@ public class JdbcAttemptLifecycleRepository implements AttemptLifecycleRepositor
                 "attemptStatus", attemptStatus.name(),
                 "retryCount", state.retryCount(),
                 "maxRetries", state.maxRetries()
-        ), failedAt);
+        ), followUpAt);
         insertLifecycleOutbox(state.jobId(), state.attemptId(), MessageTypes.JOB_DEAD_LETTERED, TopicNames.JOB_DEAD_LETTERED, Map.of(
                 "jobId", state.jobId(),
                 "attemptId", state.attemptId(),
@@ -394,7 +398,7 @@ public class JdbcAttemptLifecycleRepository implements AttemptLifecycleRepositor
                 "reason", reason,
                 "retryCount", state.retryCount(),
                 "maxRetries", state.maxRetries()
-        ), failedAt);
+        ), followUpAt);
         metrics.retryExhausted();
         return new FailureOutcome("Attempt marked " + attemptStatus + "; job moved to " + finalStatus + ".");
     }

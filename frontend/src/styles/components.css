@@ -1,0 +1,10 @@
+.ui-card { padding: var(--pg-space-5); border: 1px solid var(--pg-color-border); border-radius: var(--pg-radius-md); background: var(--pg-color-panel); box-shadow: var(--pg-shadow-sm); }
+.ui-card > header { display: flex; align-items: center; justify-content: space-between; gap: var(--pg-space-4); margin-bottom: var(--pg-space-4); }
+.ui-card > header h2 { margin: 0; font-size: 1rem; }
+.ui-button.primary { color: #fff; border-color: var(--pg-color-brand); background: var(--pg-color-brand); font-weight: 700; }
+.ui-button.danger { color: #fff; border-color: var(--pg-color-danger); background: var(--pg-color-danger); font-weight: 700; }
+.ui-empty { min-height: 260px; display: grid; place-items: center; align-content: center; gap: var(--pg-space-2); padding: var(--pg-space-8); text-align: center; border: 1px dashed #cdd8e3; border-radius: var(--pg-radius-md); background: #fbfcfe; }
+.ui-empty > span { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 50%; color: var(--pg-color-brand-strong); background: #eaf7f2; }
+.ui-empty h2, .ui-empty p { margin: 0; }.ui-empty h2 { font-size: 1.05rem; }.ui-empty p { color: var(--pg-color-muted); }
+.ui-progress { display: grid; grid-template-columns: 1fr auto; gap: .35rem .75rem; }.ui-progress > div { grid-column: 1 / -1; display: flex; justify-content: space-between; }.ui-progress progress { width: 100%; accent-color: var(--pg-color-brand); }.ui-progress small { color: var(--pg-color-muted); }
+.ui-filter-bar { align-items: end; }.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }

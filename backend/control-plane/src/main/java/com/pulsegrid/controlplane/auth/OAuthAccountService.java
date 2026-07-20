@@ -25,12 +25,13 @@ public class OAuthAccountService {
                 || verifiedEmail == null || verifiedEmail.isBlank()) {
             throw oauthFailure("invalid_identity", "The OAuth provider returned an invalid identity.");
         }
+        String normalizedEmail = AuthUserRepository.normalize(verifiedEmail);
 
         return users.findByOAuth(normalizedProvider, subject).orElseGet(() -> {
-            String displayName = name == null || name.isBlank() ? verifiedEmail : name.trim();
-            PulseGridPrincipal candidate = users.findByEmail(verifiedEmail)
-                    .orElseGet(() -> users.createOAuth(displayName, verifiedEmail, avatar));
-            users.linkOAuth(candidate.userId(), normalizedProvider, subject, verifiedEmail);
+            String displayName = name == null || name.isBlank() ? normalizedEmail : name.trim();
+            PulseGridPrincipal candidate = users.findByNormalizedEmail(normalizedEmail)
+                    .orElseGet(() -> users.createOAuth(displayName, normalizedEmail, avatar));
+            users.linkOAuth(candidate.userId(), normalizedProvider, subject, normalizedEmail);
             return users.findByOAuth(normalizedProvider, subject)
                     .orElseThrow(() -> oauthFailure("identity_conflict", "The OAuth identity could not be linked safely."));
         });

@@ -7,6 +7,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.jms.core.MessagePostProcessor;
 import com.pulsegrid.controlplane.observability.PulseGridTransitionMetrics;
+import com.solacesystems.jms.SupportedProperty;
 
 import java.util.List;
 import java.util.UUID;
@@ -43,6 +44,8 @@ class OutboxPublisherTest {
         verify(jmsMessage).setStringProperty("pulsegrid_message_id", message.id().toString());
         verify(jmsMessage).setStringProperty("pulsegrid_message_type", message.eventType());
         verify(jmsMessage).setStringProperty("pulsegrid_message_version", "v1");
+        verify(jmsMessage).setBooleanProperty(
+                SupportedProperty.SOLACE_JMS_PROP_DEAD_MSG_QUEUE_ELIGIBLE, true);
         verify(outboxStore).markPublished(message.id());
         verify(outboxStore, never()).markPublishFailed(any(), any(Integer.class), any());
     }

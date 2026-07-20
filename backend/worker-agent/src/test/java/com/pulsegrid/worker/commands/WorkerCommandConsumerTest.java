@@ -5,6 +5,7 @@ import com.pulsegrid.common.events.EventEnvelope;
 import com.pulsegrid.common.messaging.MessageTypes;
 import com.pulsegrid.common.messaging.commands.CancelWorkerAttemptCommand;
 import com.pulsegrid.common.messaging.commands.RunAttemptCommand;
+import com.pulsegrid.common.messaging.commands.RestartWorkerCommand;
 import com.pulsegrid.worker.config.WorkerProperties;
 import com.pulsegrid.worker.executor.WorkerRunCommandService;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,7 @@ class WorkerCommandConsumerTest {
             UUID.fromString("20000000-0000-0000-0000-000000000001");
 
     private final WorkerRunCommandService runCommandService = mock(WorkerRunCommandService.class);
+    private final WorkerRestartService restartService = mock(WorkerRestartService.class);
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private final WorkerProperties workerProperties = new WorkerProperties(
             WORKER_ID,
@@ -37,7 +39,8 @@ class WorkerCommandConsumerTest {
     private final WorkerCommandConsumer consumer = new WorkerCommandConsumer(
             runCommandService,
             objectMapper,
-            workerProperties
+            workerProperties,
+            restartService
     );
 
     @Test
@@ -54,8 +57,33 @@ class WorkerCommandConsumerTest {
         String message = json(MessageTypes.JOB_QUEUED, command(WORKER_ID, "worker-eu-a", "eu"));
 
         assertThatThrownBy(() -> consumer.handleRunCommand(message))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Unsupported worker message type");
+                .isInstanceOf(com.pulsegrid.common.messaging.MessageDecodingException.class)
+                .extracting(exception -> ((com.pulsegrid.common.messaging.MessageDecodingException) exception).failure())
+                .isEqualTo(com.pulsegrid.common.messaging.MessageDecodeFailure.UNSUPPORTED_TYPE);
+        verifyNoInteractions(runCommandService);
+    }
+
+    @Test
+    void missingEnvelopeMetadataIsRejectedBeforeExecution() throws Exception {
+        String message = json(MessageTypes.RUN_ATTEMPT, command(WORKER_ID, "worker-eu-a", "eu"))
+                .replaceFirst("\"eventId\":\"[^\"]+\",", "");
+
+        assertThatThrownBy(() -> consumer.handleRunCommand(message))
+                .isInstanceOf(com.pulsegrid.common.messaging.MessageDecodingException.class)
+                .extracting(exception -> ((com.pulsegrid.common.messaging.MessageDecodingException) exception).failure())
+                .isEqualTo(com.pulsegrid.common.messaging.MessageDecodeFailure.MISSING_ENVELOPE_FIELDS);
+        verifyNoInteractions(runCommandService);
+    }
+
+    @Test
+    void unsupportedEnvelopeVersionIsRejectedBeforeExecution() throws Exception {
+        String message = json(MessageTypes.RUN_ATTEMPT, command(WORKER_ID, "worker-eu-a", "eu"))
+                .replace("\"version\":\"v1\"", "\"version\":\"v2\"");
+
+        assertThatThrownBy(() -> consumer.handleRunCommand(message))
+                .isInstanceOf(com.pulsegrid.common.messaging.MessageDecodingException.class)
+                .extracting(exception -> ((com.pulsegrid.common.messaging.MessageDecodingException) exception).failure())
+                .isEqualTo(com.pulsegrid.common.messaging.MessageDecodeFailure.UNSUPPORTED_VERSION);
         verifyNoInteractions(runCommandService);
     }
 
@@ -66,6 +94,17 @@ class WorkerCommandConsumerTest {
         consumer.handleRunCommand(json(MessageTypes.CANCEL_WORKER_ATTEMPT, command));
 
         verify(runCommandService).cancel(command);
+    }
+
+    @Test
+    void validRestartCommandRequestsProcessRestart() throws Exception {
+        RestartWorkerCommand command = new RestartWorkerCommand(
+                WORKER_ID, "worker-eu-a", "eu", UUID.randomUUID());
+
+        consumer.handleRunCommand(json(MessageTypes.RESTART_WORKER, command));
+
+        verify(restartService).restartAfterAcknowledgement();
+        verifyNoInteractions(runCommandService);
     }
 
     @Test

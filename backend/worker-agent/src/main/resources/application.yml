@@ -27,6 +27,7 @@ pulsegrid:
     vram-mb: ${WORKER_VRAM_MB:}
     command-queue: q.pulsegrid.worker.${pulsegrid.worker.region}.${pulsegrid.worker.name}
     heartbeat-interval-ms: 2000
+    heartbeat-time-to-live-ms: 10000
     artifact-root: ${PULSEGRID_WORKER_ARTIFACT_ROOT:./data/artifacts}
     tags:
       tier: ${WORKER_TIER:small}

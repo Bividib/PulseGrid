@@ -1,0 +1,7 @@
+ALTER TABLE users DROP COLUMN operator;
+
+ALTER TABLE operator_operations RENAME TO administrative_operations;
+ALTER INDEX operator_operations_requester_idx RENAME TO administrative_operations_requester_idx;
+ALTER INDEX operator_operations_target_idx RENAME TO administrative_operations_target_idx;
+
+ALTER TABLE notification_preferences RENAME COLUMN operator_operations TO administrative_operations;

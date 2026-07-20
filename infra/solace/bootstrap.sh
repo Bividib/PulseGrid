@@ -132,6 +132,25 @@ ensure_queue() {
       \"deliveryCountEnabled\": true,
       \"rejectMsgToSenderOnDiscardBehavior\": \"when-queue-enabled\"
     }"
+  elif [ "$queue_name" = "q.pulsegrid.metrics" ]; then
+    payload="{
+      \"msgVpnName\": \"${VPN_NAME}\",
+      \"queueName\": \"${queue_name}\",
+      \"accessType\": \"${access_type}\",
+      \"deadMsgQueue\": \"${DLQ_NAME}\",
+      \"egressEnabled\": true,
+      \"ingressEnabled\": true,
+      \"maxBindCount\": 100,
+      \"maxMsgSpoolUsage\": 100,
+      \"maxRedeliveryCount\": 5,
+      \"permission\": \"consume\",
+      \"consumerAckPropagationEnabled\": true,
+      \"deliveryCountEnabled\": true,
+      \"redeliveryEnabled\": true,
+      \"respectDmqEligibleEnabled\": true,
+      \"respectTtlEnabled\": true,
+      \"rejectMsgToSenderOnDiscardBehavior\": \"when-queue-enabled\"
+    }"
   else
     payload="{
       \"msgVpnName\": \"${VPN_NAME}\",
@@ -302,12 +321,14 @@ for worker in worker-eu-a worker-eu-b worker-eu-c; do
   queue_name="q.pulsegrid.worker.eu.${worker}"
   ensure_subscription "$queue_name" "pulsegrid/command/worker/eu/${worker}/run-attempt/v1"
   ensure_subscription "$queue_name" "pulsegrid/command/worker/eu/${worker}/cancel-attempt/v1"
+  ensure_subscription "$queue_name" "pulsegrid/command/worker/eu/${worker}/restart/v1"
 done
 
 for worker in worker-am-a worker-am-b; do
   queue_name="q.pulsegrid.worker.am.${worker}"
   ensure_subscription "$queue_name" "pulsegrid/command/worker/am/${worker}/run-attempt/v1"
   ensure_subscription "$queue_name" "pulsegrid/command/worker/am/${worker}/cancel-attempt/v1"
+  ensure_subscription "$queue_name" "pulsegrid/command/worker/am/${worker}/restart/v1"
 done
 
 ensure_subscription "q.pulsegrid.realtime" "pulsegrid/ui/>"

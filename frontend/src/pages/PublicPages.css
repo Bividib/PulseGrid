@@ -157,6 +157,21 @@
 .public-page .preview-status.running,
 .public-page .preview-status.succeeded { color: #006b48; }
 .public-page .preview-status.failed { color: #be1f2d; }
+.public-page .dashboard-preview,
+.public-page .dashboard-preview aside > span,
+.public-page .preview-row.head,
+.public-page .preview-filters,
+.public-page .preview-filters button,
+.public-page .preview-main footer { color: #243044; }
+.public-page .dashboard-preview aside > small,
+.public-page .preview-main footer span { color: #354d43; }
+.public-page .dashboard-preview aside > span.active,
+.public-page .preview-status.running,
+.public-page .preview-status.succeeded { color: #005238; }
+.public-page .preview-status.queued { color: #06489f; }
+.public-page .preview-status.failed { color: #981521; }
+.public-page .dashboard-preview { transform: none; animation: none; }
+.public-page .reveal { opacity: 1; transform: none; transition: none; }
 .public-page .job-state.running,
 .public-page .region-code { color: #006b48; }
 .flow-metrics b { font-size: 14px; }

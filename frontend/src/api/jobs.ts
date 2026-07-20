@@ -9,6 +9,10 @@ export const jobsApi = {
     apiRequest<{ available: boolean; lines: string[] }>(
       `/api/jobs/${j}/attempts/${a}/logs/${s}?maxLines=200`,
     ),
+  tagSuggestions: (query = "", limit = 30) =>
+    apiRequest<{ keys: string[]; values: Record<string, string[]> }>(
+      `/api/jobs/tag-suggestions?query=${encodeURIComponent(query)}&limit=${limit}`,
+    ),
   submit: (body: unknown) =>
     apiRequest<{ jobId: string }>("/api/jobs", {
       method: "POST",

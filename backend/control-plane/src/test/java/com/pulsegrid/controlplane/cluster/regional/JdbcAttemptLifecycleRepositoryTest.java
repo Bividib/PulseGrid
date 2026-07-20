@@ -132,6 +132,8 @@ class JdbcAttemptLifecycleRepositoryTest {
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(0)).getValue("status")).isEqualTo("FAILED");
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(3)).getValue("status")).isEqualTo("RETRYING");
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(3)).getValue("retryCount")).isEqualTo(1);
+        assertThat(((MapSqlParameterSource) updates.getAllValues().get(4)).getValue("createdAt"))
+                .isEqualTo(java.sql.Timestamp.from(NOW.plusSeconds(10).plusNanos(1_000)));
     }
 
     @Test
@@ -147,6 +149,8 @@ class JdbcAttemptLifecycleRepositoryTest {
         verify(jdbcTemplate, times(6)).update(anyString(), updates.capture());
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(0)).getValue("status")).isEqualTo("FAILED");
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(3)).getValue("status")).isEqualTo("DEAD_LETTER");
+        assertThat(((MapSqlParameterSource) updates.getAllValues().get(4)).getValue("createdAt"))
+                .isEqualTo(java.sql.Timestamp.from(NOW.plusSeconds(10).plusNanos(1_000)));
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})

@@ -36,6 +36,7 @@ public class JdbcJobRuntimeReader implements JobRuntimeReader {
     private static final int MAX_LOG_LINES = 500;
     private static final int MAX_LOG_LINE_LENGTH = 4096;
     private static final long MAX_LOG_READ_BYTES = 1024L * 1024L;
+    private static final long MAX_LOG_DOWNLOAD_BYTES = 10L * 1024L * 1024L;
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
     private final JsonbMapper jsonbMapper;
@@ -89,6 +90,17 @@ public class JdbcJobRuntimeReader implements JobRuntimeReader {
         }
         ensureRealPathInsideArtifactRoot(path);
         return new JobLogTail(jobId, attemptId, normalizedStream, true, boundedMaxLines, tail(path, boundedMaxLines));
+    }
+
+    @Override
+    public JobLogDownload downloadLog(UUID userId, UUID jobId, UUID attemptId, String stream) {
+        String normalizedStream=normalizeStream(stream); Path path=loadLogPath(userId,jobId,attemptId,normalizedStream);
+        if(path==null)throw new NoSuchElementException("Attempt log is unavailable.");
+        ensureInsideArtifactRoot(path);
+        if(Files.notExists(path))throw new NoSuchElementException("Attempt log is unavailable.");
+        ensureRealPathInsideArtifactRoot(path);
+        try { long size=Files.size(path); return new JobLogDownload(jobId,attemptId,normalizedStream,path,Math.min(size,MAX_LOG_DOWNLOAD_BYTES),size>MAX_LOG_DOWNLOAD_BYTES); }
+        catch(IOException exception){throw new UncheckedIOException("Attempt log could not be inspected.",exception);}
     }
 
     private JobAttemptView attempt(ResultSet resultSet) throws SQLException {

@@ -31,7 +31,7 @@ public class HeartbeatPublisher {
     public HeartbeatPublisher(
             WorkerProperties properties,
             ObjectMapper objectMapper,
-            @Qualifier("topicJmsTemplate") JmsTemplate jmsTemplate,
+            @Qualifier("heartbeatJmsTemplate") JmsTemplate jmsTemplate,
             Clock clock
     ) {
         this.properties = properties;

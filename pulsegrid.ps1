@@ -17,6 +17,10 @@ $FrontendDir = Join-Path $Root "frontend"
 $RuntimeDir = Join-Path $Root ".pulsegrid"
 $PidDir = Join-Path $RuntimeDir "pids"
 $LogDir = Join-Path $RuntimeDir "logs"
+$OperationLog = $null
+$TranscriptStarted = $false
+$StartedThisRun = [System.Collections.Generic.List[string]]::new()
+$ContainersStartedThisRun = $false
 
 $Workers = @(
     @{ Id = "20000000-0000-0000-0000-000000000001"; Name = "worker-eu-a"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
@@ -30,10 +34,52 @@ function Initialize-Runtime {
     New-Item -ItemType Directory -Force -Path $PidDir, $LogDir | Out-Null
 }
 
+function Start-OperationLog {
+    Initialize-Runtime
+    $script:OperationLog = Join-Path $LogDir ("pulsegrid-{0}-{1}.log" -f $Action, (Get-Date -Format "yyyyMMdd-HHmmss"))
+    try {
+        Start-Transcript -LiteralPath $script:OperationLog -Force | Out-Null
+        $script:TranscriptStarted = $true
+    } catch {
+        # Transcript failure must not hide the original operation, but it must be visible.
+        Write-Warning "Could not start transcript at '$script:OperationLog': $($_.Exception.Message)"
+    }
+    Write-Host "PulseGrid $Action started at $(Get-Date -Format o)"
+    Write-Host "PowerShell: $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition)); Windows: $([Environment]::OSVersion.VersionString)"
+    Write-Host "Operation log: $script:OperationLog"
+}
+
+function Stop-OperationLog {
+    if ($script:TranscriptStarted) {
+        try { Stop-Transcript | Out-Null } catch { }
+        $script:TranscriptStarted = $false
+    }
+}
+
+function Invoke-NativeCommand {
+    param(
+        [Parameter(Mandatory)][string] $Description,
+        [Parameter(Mandatory)][scriptblock] $Command
+    )
+
+    Write-Host "-- $Description"
+    & $Command
+    $exitCode = $LASTEXITCODE
+    if ($null -ne $exitCode -and $exitCode -ne 0) {
+        throw "$Description failed with exit code $exitCode."
+    }
+}
+
 function Refresh-Path {
     $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $path = "$machinePath;$userPath"
+    # Keep paths injected by the current terminal/IDE as well as persisted paths.
+    $parts = @($env:Path, $machinePath, $userPath) |
+        Where-Object { $_ } |
+        ForEach-Object { $_ -split ";" } |
+        Where-Object { $_ } |
+        Select-Object -Unique
+    $path = $parts -join ";"
 
     if ($env:JAVA_HOME) {
         $javaHomeBin = Join-Path $env:JAVA_HOME "bin"
@@ -108,6 +154,51 @@ function Require-Command {
 
     if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) {
         throw "Required command '$Name' was not found on PATH."
+    }
+}
+
+function Test-RequiredCommands {
+    $required = @("docker", "mvn", "java")
+    if (-not $NoFrontend) { $required += "npm" }
+
+    $missing = @()
+    foreach ($name in $required) {
+        $command = Get-Command $name -ErrorAction SilentlyContinue
+        if ($command) {
+            Write-Host ("Found {0,-8} {1}" -f $name, $command.Source)
+        } else {
+            $missing += $name
+        }
+    }
+    if ($missing.Count) {
+        throw "Missing required installation(s): $($missing -join ', '). Install them and ensure their executable directories are on PATH."
+    }
+}
+
+function Assert-RequiredDirectories {
+    foreach ($path in @($BackendDir, $FrontendDir)) {
+        if ($path -eq $FrontendDir -and $NoFrontend) { continue }
+        if (-not (Test-Path -LiteralPath $path -PathType Container)) {
+            throw "Required directory does not exist: $path"
+        }
+    }
+}
+
+function Assert-CleanStartState {
+    $names = @("control-plane", "frontend") + ($Workers | ForEach-Object { $_.Name })
+    $running = @()
+    foreach ($name in $names) {
+        $recordedPid = Get-RecordedPid $name
+        if ($recordedPid -and (Test-PidRunning $recordedPid)) { $running += "$name (PID $recordedPid)" }
+    }
+    if ($running.Count) {
+        throw "PulseGrid already has managed processes running: $($running -join ', '). Use './pulsegrid.ps1 restart' or stop it first."
+    }
+
+    $containerIds = docker compose ps -q postgres solace
+    if ($LASTEXITCODE -ne 0) { throw "Could not inspect existing Docker Compose services (exit code $LASTEXITCODE)." }
+    if ($containerIds) {
+        throw "PulseGrid containers are already running. Use './pulsegrid.ps1 restart' or stop them first."
     }
 }
 
@@ -271,7 +362,58 @@ function Start-ManagedProcess {
     }
 
     Set-Content -LiteralPath $pidFile -Value $process.Id
+    $script:StartedThisRun.Add($Name)
     Write-Host "Started $Name with PID $($process.Id)"
+}
+
+function Wait-ForManagedProcess {
+    param(
+        [Parameter(Mandatory)][string] $Name,
+        [int] $TimeoutSeconds = 15
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        $processId = Get-RecordedPid $Name
+        if (-not $processId -or -not (Test-PidRunning $processId)) {
+            $stderr = Get-LogFile $Name "err"
+            $details = if (Test-Path -LiteralPath $stderr) { (Get-Content -LiteralPath $stderr -Tail 40) -join [Environment]::NewLine } else { "No stderr log was produced." }
+            throw "$Name exited during startup.`n$details"
+        }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+
+    Write-Host "$Name remained running through its startup check."
+}
+
+function Assert-AllStartedProcessesRunning {
+    foreach ($name in $script:StartedThisRun) {
+        $processId = Get-RecordedPid $name
+        if (-not $processId -or -not (Test-PidRunning $processId)) {
+            $stderr = Get-LogFile $name "err"
+            $details = if (Test-Path -LiteralPath $stderr) { (Get-Content -LiteralPath $stderr -Tail 40) -join [Environment]::NewLine } else { "No stderr log was produced." }
+            throw "$name did not survive the complete startup sequence.`n$details"
+        }
+    }
+    Write-Host "Verified all $($script:StartedThisRun.Count) managed processes are running."
+}
+
+function Wait-ForPort {
+    param(
+        [Parameter(Mandatory)][int] $Port,
+        [Parameter(Mandatory)][string] $ServiceName,
+        [int] $TimeoutSeconds = 90
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        if (Get-ListeningProcessId $Port) {
+            Write-Host "$ServiceName is listening on port $Port"
+            return
+        }
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $deadline)
+    throw "$ServiceName did not begin listening on port $Port within $TimeoutSeconds seconds."
 }
 
 function Stop-ManagedProcess {
@@ -295,6 +437,7 @@ function Wait-ForPostgres {
 
     for ($i = 1; $i -le 60; $i++) {
         $containerId = docker compose ps -q postgres
+        if ($LASTEXITCODE -ne 0) { throw "docker compose could not query postgres (exit code $LASTEXITCODE)." }
         if ($containerId) {
             $health = docker inspect --format "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}" $containerId
             if ($health -eq "healthy" -or $health -eq "running") {
@@ -314,7 +457,7 @@ function Run-SolaceBootstrap {
 
     Push-Location $Root
     try {
-        docker compose up --no-deps --force-recreate solace-init
+        Invoke-NativeCommand "Provision Solace" { docker compose up --no-deps --force-recreate solace-init }
     } finally {
         Pop-Location
     }
@@ -329,6 +472,13 @@ function Test-DockerDaemonAvailable {
         $ErrorActionPreference = $previousErrorActionPreference
     }
     return $LASTEXITCODE -eq 0
+}
+
+function Assert-DockerReady {
+    if (-not (Test-DockerDaemonAvailable)) {
+        throw "Docker is installed but its daemon is not reachable. Start Docker Desktop and wait until it reports that the engine is running."
+    }
+    Invoke-NativeCommand "Validate Docker Compose" { docker compose version }
 }
 
 function Get-JarPath {
@@ -356,7 +506,7 @@ function Build-Backend {
     Write-Host "Building backend..."
     Push-Location $BackendDir
     try {
-        mvn -q -DskipTests package
+        Invoke-NativeCommand "Build backend with Maven" { mvn -q -DskipTests package }
     } finally {
         Pop-Location
     }
@@ -367,15 +517,12 @@ function Install-FrontendDependencies {
         return
     }
 
-    $nodeModules = Join-Path $FrontendDir "node_modules"
-    if (Test-Path $nodeModules) {
-        return
-    }
-
-    Write-Host "Installing frontend dependencies..."
+    # node_modules can exist while still being stale or incomplete after a pull.
+    # npm install is idempotent and reconciles it with package.json/package-lock.json.
+    Write-Host "Verifying and installing frontend dependencies..."
     Push-Location $FrontendDir
     try {
-        npm install
+        Invoke-NativeCommand "Synchronize frontend dependencies" { npm install --no-audit --no-fund }
     } finally {
         Pop-Location
     }
@@ -385,13 +532,11 @@ function Start-Stack {
     Initialize-Runtime
     Refresh-Path
     $dotEnv = Read-DotEnv
-    Require-Command "docker"
-    Require-Command "mvn"
-    Require-Command "java"
+    Assert-RequiredDirectories
+    Test-RequiredCommands
+    Assert-DockerReady
+    Assert-CleanStartState
     Warn-IfJavaVersionIsUnexpected
-    if (-not $NoFrontend) {
-        Require-Command "npm"
-    }
 
     Assert-PortAvailable -Port 8080 -ServiceName "control-plane"
     if (-not $NoFrontend) {
@@ -401,7 +546,8 @@ function Start-Stack {
     Write-Host "Starting postgres and solace..."
     Push-Location $Root
     try {
-        docker compose up -d postgres solace
+        Invoke-NativeCommand "Start postgres and Solace containers" { docker compose up -d postgres solace }
+        $script:ContainersStartedThisRun = $true
         Wait-ForPostgres
         Run-SolaceBootstrap
     } finally {
@@ -456,6 +602,7 @@ java -jar '$controlPlaneJar'
 "@
 
     Start-ManagedProcess -Name "control-plane" -WorkingDirectory $Root -Command $controlPlaneCommand -Environment $controlPlaneEnvironment
+    Wait-ForPort -Port 8080 -ServiceName "control-plane" -TimeoutSeconds 120
 
     if (-not $NoWorkers) {
         foreach ($worker in $Workers) {
@@ -472,16 +619,23 @@ Remove-Item Env:DEBUG -ErrorAction SilentlyContinue
 `$env:SOLACE_PASSWORD = 'pulsegrid-worker'
 `$env:PULSEGRID_MESSAGING_JMS_ENABLED = 'true'
 `$env:PULSEGRID_WORKER_ARTIFACT_ROOT = '$($artifactRoot -replace "\\", "\\")'
-java -jar '$workerJar'
+do {
+    & java -jar '$workerJar'
+    `$workerExitCode = `$LASTEXITCODE
+} while (`$workerExitCode -eq 42)
 "@
             Start-ManagedProcess -Name $worker.Name -WorkingDirectory $Root -Command $workerCommand -Environment $workerEnvironment
+            Wait-ForManagedProcess -Name $worker.Name -TimeoutSeconds 5
         }
     }
 
     if (-not $NoFrontend) {
         $frontendCommand = "npm run dev -- --host 127.0.0.1 --strictPort"
         Start-ManagedProcess -Name "frontend" -WorkingDirectory $FrontendDir -Command $frontendCommand
+        Wait-ForPort -Port 5173 -ServiceName "frontend" -TimeoutSeconds 60
     }
+
+    Assert-AllStartedProcessesRunning
 
     Write-Host ""
     Write-Host "PulseGrid is starting."
@@ -489,6 +643,27 @@ java -jar '$workerJar'
     Write-Host "Control plane: http://localhost:8080"
     Write-Host "Solace UI:     http://localhost:8081"
     Write-Host "Logs:          $LogDir"
+}
+
+function Undo-FailedStart {
+    Write-Warning "Startup failed. Rolling back every component started by this attempt..."
+
+    for ($i = $script:StartedThisRun.Count - 1; $i -ge 0; $i--) {
+        try { Stop-ManagedProcess -Name $script:StartedThisRun[$i] } catch { Write-Warning "Rollback could not stop $($script:StartedThisRun[$i]): $($_.Exception.Message)" }
+    }
+
+    if ($script:ContainersStartedThisRun -and (Test-DockerDaemonAvailable)) {
+        Push-Location $Root
+        try {
+            & docker compose stop postgres solace 2>&1 | ForEach-Object { Write-Host $_ }
+            if ($LASTEXITCODE -ne 0) { Write-Warning "Docker rollback returned exit code $LASTEXITCODE." }
+        } catch {
+            Write-Warning "Container rollback failed: $($_.Exception.Message)"
+        } finally {
+            Pop-Location
+        }
+    }
+    Write-Warning "Rollback finished. PulseGrid was not left partially running by this attempt."
 }
 
 function Stop-Stack {
@@ -566,21 +741,31 @@ function Show-Logs {
     }
 }
 
-switch ($Action) {
-    "start" {
-        Start-Stack
+Start-OperationLog
+try {
+    switch ($Action) {
+        "start" {
+            try { Start-Stack } catch { Undo-FailedStart; throw }
+        }
+        "stop" {
+            Stop-Stack
+        }
+        "restart" {
+            Stop-Stack
+            try { Start-Stack } catch { Undo-FailedStart; throw }
+        }
+        "status" {
+            Show-Status
+        }
+        "logs" {
+            Show-Logs
+        }
     }
-    "stop" {
-        Stop-Stack
-    }
-    "restart" {
-        Stop-Stack
-        Start-Stack
-    }
-    "status" {
-        Show-Status
-    }
-    "logs" {
-        Show-Logs
-    }
+    Write-Host "PulseGrid $Action completed successfully at $(Get-Date -Format o)"
+} catch {
+    Write-Error ("PulseGrid {0} failed: {1}`n{2}" -f $Action, $_.Exception.Message, $_.ScriptStackTrace)
+    Write-Host "Detailed log: $script:OperationLog"
+    exit 1
+} finally {
+    Stop-OperationLog
 }

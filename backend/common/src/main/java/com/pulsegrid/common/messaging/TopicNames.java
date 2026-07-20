@@ -43,6 +43,7 @@ public final class TopicNames {
     public static String attemptFailed(String region, String workerId) {
         return "pulsegrid/attempt/" + region + "/" + workerId + "/failed/v1";
     }
+    public static String workerRestart(String region,String workerId){return "pulsegrid/command/worker/"+region+"/"+workerId+"/restart/v1";}
 
     public static String attemptCancelled(String region, String workerId) {
         return "pulsegrid/attempt/" + region + "/" + workerId + "/cancelled/v1";

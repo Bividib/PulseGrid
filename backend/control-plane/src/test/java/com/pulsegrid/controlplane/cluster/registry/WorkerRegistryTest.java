@@ -150,6 +150,33 @@ class WorkerRegistryTest {
     }
 
     @Test
+    void restartFenceRejectsOldSessionForPlacementUntilReplacementHeartbeatArrives() {
+        registry.recordHeartbeat(heartbeat(5, NOW, 2));
+        registry.fenceForRestart(WORKER_ID, SESSION_ID);
+
+        WorkerRegistryUpdate oldSession = registry.recordHeartbeat(heartbeat(6, NOW.plusSeconds(1), 2));
+        UUID replacementSession = UUID.fromString("30000000-0000-0000-0000-000000000002");
+        WorkerRegistryUpdate replacement = registry.recordHeartbeat(
+                heartbeat(replacementSession, 1, NOW.plusSeconds(2), 2)
+        );
+
+        assertThat(oldSession.snapshot().status()).isEqualTo(WorkerStatus.DRAINING);
+        assertThat(replacement.accepted()).isTrue();
+        assertThat(replacement.snapshot().status()).isEqualTo(WorkerStatus.HEALTHY);
+        assertThat(replacement.snapshot().workerSessionId()).isEqualTo(replacementSession);
+    }
+
+    @Test
+    void cancelledRestartFenceRestoresThePreviousWorkerStatus() {
+        registry.recordHeartbeat(heartbeat(5, NOW, 2));
+        registry.fenceForRestart(WORKER_ID, SESSION_ID);
+
+        registry.releaseRestartFence(WORKER_ID, SESSION_ID);
+
+        assertThat(registry.get(WORKER_ID).status()).isEqualTo(WorkerStatus.HEALTHY);
+    }
+
+    @Test
     void mismatchedConfiguredIdentityIsRejected() {
         WorkerHeartbeatEvent heartbeat = new WorkerHeartbeatEvent(
                 WORKER_ID,

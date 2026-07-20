@@ -58,9 +58,13 @@ class JobSubmissionServiceTest {
 
         assertThat(result.status()).isEqualTo("QUEUED");
         ArgumentCaptor<SqlParameterSource> arguments = ArgumentCaptor.forClass(SqlParameterSource.class);
-        verify(jdbcTemplate, times(3)).update(anyString(), arguments.capture());
+        verify(jdbcTemplate, times(4)).update(anyString(), arguments.capture());
 
-        MapSqlParameterSource outboxArguments = (MapSqlParameterSource) arguments.getAllValues().get(2);
+        MapSqlParameterSource eventArguments = (MapSqlParameterSource) arguments.getAllValues().get(2);
+        MapSqlParameterSource outboxArguments = (MapSqlParameterSource) arguments.getAllValues().get(3);
+        assertThat(eventArguments.getValue("eventId")).isEqualTo(outboxArguments.getValue("eventId"));
+        assertThat(eventArguments.getValue("eventType")).isEqualTo(MessageTypes.JOB_QUEUED);
+        assertThat(((PGobject) eventArguments.getValue("payload")).getValue()).contains(result.submissionId().toString());
         PGobject payload = (PGobject) outboxArguments.getValue("payload");
         EventEnvelope<JobQueuedEvent> envelope = readJobQueuedEnvelope(payload.getValue());
         assertThat(envelope.eventId()).isEqualTo(outboxArguments.getValue("eventId"));

@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -21,12 +22,37 @@ public class OperationalQueryService {
     private final NamedParameterJdbcTemplate jdbc;
     private final JsonbMapper jsonb;
     private final PublicPayloadSanitizer payloadSanitizer;
+    private final Clock clock;
 
     public OperationalQueryService(NamedParameterJdbcTemplate jdbc, JsonbMapper jsonb,
-            PublicPayloadSanitizer payloadSanitizer) {
+            PublicPayloadSanitizer payloadSanitizer, Clock clock) {
         this.jdbc = jdbc;
         this.jsonb = jsonb;
         this.payloadSanitizer = payloadSanitizer;
+        this.clock = clock;
+    }
+
+    public DashboardSummary dashboardSummary(UUID userId) {
+        long[] jobs = jdbc.queryForObject("""
+                SELECT count(*),
+                       count(*) FILTER (WHERE j.status IN ('CREATED','QUEUED','ROUTED','SCHEDULED','STARTING','RUNNING','RETRYING','CANCEL_REQUESTED')),
+                       count(*) FILTER (WHERE j.status IN ('CREATED','QUEUED','RETRYING')),
+                       count(*) FILTER (WHERE j.status IN ('SUCCEEDED','FAILED','CANCELLED','TIMED_OUT','DEAD_LETTER'))
+                FROM jobs j JOIN job_submissions s ON s.id=j.submission_id
+                WHERE s.user_id=:userId
+                """, new MapSqlParameterSource("userId", userId), (rs, row) -> new long[] {
+                        rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4)
+                });
+        long[] clusters = jdbc.queryForObject("""
+                SELECT count(*) FILTER (WHERE status='HEALTHY'), count(*) FROM clusters
+                """, new MapSqlParameterSource(), (rs, row) -> new long[] { rs.getLong(1), rs.getLong(2) });
+        long[] workers = jdbc.queryForObject("""
+                SELECT count(*) FILTER (WHERE status='HEALTHY' AND last_seen_at >= now() - interval '30 seconds'), count(*)
+                FROM workers
+                """, new MapSqlParameterSource(), (rs, row) -> new long[] { rs.getLong(1), rs.getLong(2) });
+        return new DashboardSummary(
+                jobs[0], jobs[1], jobs[2], jobs[3],
+                clusters[0], clusters[1], workers[0], workers[1], clock.instant());
     }
 
     public SearchResults search(UUID userId, String query, int limit) {
