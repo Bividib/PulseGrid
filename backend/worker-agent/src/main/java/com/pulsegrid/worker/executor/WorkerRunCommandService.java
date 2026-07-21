@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -99,6 +100,14 @@ public class WorkerRunCommandService {
         });
     }
 
+    public List<ActiveAttemptSnapshot> activeAttempts() {
+        return executions.values().stream()
+                .filter(execution -> !execution.terminal)
+                .map(ActiveExecution::snapshot)
+                .sorted(java.util.Comparator.comparing(ActiveAttemptSnapshot::attemptNumber))
+                .toList();
+    }
+
     private void run(ActiveExecution execution) {
         RunAttemptCommand command = execution.command();
         Timer.Sample executionTimer = metrics.executionStarted();
@@ -110,7 +119,7 @@ public class WorkerRunCommandService {
             handle = jobExecutor.start(command, paths);
             execution.markStarted(handle);
             artifactStore.writeStartedMetadata(command, paths, handle.executionId(), handle.startedAt());
-            lifecyclePublisher.publishStarted(command, handle.executionId(), handle.startedAt());
+            lifecyclePublisher.publishStarted(command, paths, handle.executionId(), handle.startedAt());
             if (execution.cancelRequested()) {
                 jobExecutor.cancel(handle);
             }
@@ -263,6 +272,15 @@ public class WorkerRunCommandService {
             this.terminal = true;
         }
 
+        private ActiveAttemptSnapshot snapshot() {
+            ExecutionHandle currentHandle = handle;
+            return new ActiveAttemptSnapshot(
+                    command.jobId(), command.attemptId(), command.attemptNumber(),
+                    currentHandle == null ? null : currentHandle.executionId(), command.image(),
+                    command.requestedCpu(), command.requestedMemoryMb(), command.requestedVramMb(),
+                    currentHandle == null ? null : currentHandle.startedAt());
+        }
+
         private void requireSameAssignment(RunAttemptCommand duplicate) {
             if (!Objects.equals(command.jobId(), duplicate.jobId())
                     || !Objects.equals(command.workerId(), duplicate.workerId())
@@ -286,6 +304,19 @@ public class WorkerRunCommandService {
                 throw new IllegalArgumentException("Cancel command does not match active attempt " + command.attemptId() + ".");
             }
         }
+    }
+
+    public record ActiveAttemptSnapshot(
+            UUID jobId,
+            UUID attemptId,
+            int attemptNumber,
+            String executionId,
+            String image,
+            int requestedCpu,
+            int requestedMemoryMb,
+            Integer requestedVramMb,
+            java.time.Instant startedAt
+    ) {
     }
 
     private record ExecutionFingerprint(

@@ -14,6 +14,9 @@ public record AttemptStartedEvent(
         int assignmentGeneration,
         String fencingToken,
         String executionId,
+        String stdoutPath,
+        String stderrPath,
+        String artifactDir,
         Instant startedAt
 ) {
     public AttemptStartedEvent {
@@ -21,6 +24,9 @@ public record AttemptStartedEvent(
                 jobId, attemptId, attemptNumber, workerId, workerName, region, assignmentGeneration, fencingToken
         );
         executionId = requireText(executionId, "executionId");
+        stdoutPath = requireText(stdoutPath, "stdoutPath");
+        stderrPath = requireText(stderrPath, "stderrPath");
+        artifactDir = requireText(artifactDir, "artifactDir");
         Objects.requireNonNull(startedAt, "startedAt");
     }
 

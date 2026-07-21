@@ -5,6 +5,7 @@ import com.github.dockerjava.api.async.ResultCallback;
 import com.github.dockerjava.api.command.CreateContainerResponse;
 import com.github.dockerjava.api.model.Frame;
 import com.github.dockerjava.api.model.HostConfig;
+import com.github.dockerjava.api.model.StreamType;
 import com.github.dockerjava.core.command.WaitContainerResultCallback;
 import com.pulsegrid.common.messaging.commands.RunAttemptCommand;
 import com.pulsegrid.common.security.AllowedImagePolicy;
@@ -15,21 +16,25 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 public class DockerJobExecutor implements JobExecutor {
     private final DockerClient dockerClient;
     private final Clock clock;
     private final AllowedImagePolicy imagePolicy;
+    private final Map<String, LiveLogCapture> liveLogCaptures = new ConcurrentHashMap<>();
 
     public DockerJobExecutor(DockerClient dockerClient, Clock clock,
             @Value("${pulsegrid.execution.allowed-image-patterns:}") String allowedImages) {
@@ -51,6 +56,7 @@ public class DockerJobExecutor implements JobExecutor {
                 .withLabels(labels(command))
                 .exec();
         dockerClient.startContainerCmd(container.getId()).exec();
+        startLiveLogCapture(container.getId(), artifactPaths);
         return new ExecutionHandle(command, container.getId(), artifactPaths, clock.instant());
     }
 
@@ -81,7 +87,7 @@ public class DockerJobExecutor implements JobExecutor {
             result = ExecutionResult.failed(1, "Docker execution failed safely.", clock.instant());
         }
         try {
-            copyLogs(handle);
+            finishLiveLogCapture(handle.executionId());
         } catch (RuntimeException ex) {
             if (result.succeeded()) result = ExecutionResult.failed(1, "Container logs could not be captured.", clock.instant());
         } finally {
@@ -130,11 +136,6 @@ public class DockerJobExecutor implements JobExecutor {
         return labels;
     }
 
-    private void copyLogs(ExecutionHandle handle) {
-        copyLog(handle.executionId(), handle.artifactPaths().stdoutPath(), true);
-        copyLog(handle.executionId(), handle.artifactPaths().stderrPath(), false);
-    }
-
     private void removeContainer(ExecutionHandle handle) {
         try {
             dockerClient.removeContainerCmd(handle.executionId())
@@ -146,24 +147,112 @@ public class DockerJobExecutor implements JobExecutor {
         }
     }
 
-    private void copyLog(String containerId, java.nio.file.Path target, boolean stdout) {
-        try (OutputStream output = Files.newOutputStream(target)) {
+    private void startLiveLogCapture(String containerId, AttemptArtifactPaths paths) {
+        LiveLogCapture capture = new LiveLogCapture(paths);
+        liveLogCaptures.put(containerId, capture);
+        try {
             dockerClient.logContainerCmd(containerId)
-                    .withStdOut(stdout)
-                    .withStdErr(!stdout)
-                    .exec(new ResultCallback.Adapter<Frame>() {
-                        @Override
-                        public void onNext(Frame frame) {
-                            try {
-                                output.write(frame.getPayload());
-                            } catch (IOException ex) {
-                                throw new IllegalStateException("Failed to copy Docker log frame.", ex);
-                            }
-                        }
-                    })
-                    .awaitCompletion();
-        } catch (Exception ex) {
-            throw new IllegalStateException("Failed to copy Docker logs for container " + containerId + ".", ex);
+                    .withStdOut(true)
+                    .withStdErr(true)
+                    .withFollowStream(true)
+                    .exec(capture);
+        } catch (RuntimeException exception) {
+            liveLogCaptures.remove(containerId, capture);
+            capture.closeOutputs();
+            throw exception;
+        }
+    }
+
+    private void finishLiveLogCapture(String containerId) {
+        LiveLogCapture capture = liveLogCaptures.remove(containerId);
+        if (capture == null) {
+            throw new IllegalStateException("Live log capture was not started for container " + containerId + ".");
+        }
+        try {
+            if (!capture.awaitCompletion(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out while finalising logs for container " + containerId + ".");
+            }
+            capture.requireSuccessful();
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while finalising logs for container " + containerId + ".", exception);
+        } finally {
+            capture.closeOutputs();
+        }
+    }
+
+    private static final class LiveLogCapture extends ResultCallback.Adapter<Frame> {
+        private final OutputStream stdout;
+        private final OutputStream stderr;
+        private final AtomicBoolean closed = new AtomicBoolean();
+        private volatile Throwable failure;
+
+        private LiveLogCapture(AttemptArtifactPaths paths) {
+            OutputStream openedStdout = null;
+            try {
+                openedStdout = Files.newOutputStream(
+                        paths.stdoutPath(), StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
+                OutputStream openedStderr = Files.newOutputStream(
+                        paths.stderrPath(), StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
+                stdout = openedStdout;
+                stderr = openedStderr;
+            } catch (IOException exception) {
+                if (openedStdout != null) {
+                    try {
+                        openedStdout.close();
+                    } catch (IOException closeException) {
+                        exception.addSuppressed(closeException);
+                    }
+                }
+                throw new IllegalStateException("Failed to open live attempt logs.", exception);
+            }
+        }
+
+        @Override
+        public void onNext(Frame frame) {
+            try {
+                OutputStream target = frame.getStreamType() == StreamType.STDERR ? stderr : stdout;
+                target.write(frame.getPayload());
+                target.flush();
+            } catch (IOException exception) {
+                failure = exception;
+                throw new IllegalStateException("Failed to write a live Docker log frame.", exception);
+            }
+        }
+
+        @Override
+        public void onError(Throwable throwable) {
+            failure = throwable;
+            closeOutputs();
+            super.onError(throwable);
+        }
+
+        @Override
+        public void onComplete() {
+            closeOutputs();
+            super.onComplete();
+        }
+
+        private void requireSuccessful() {
+            if (failure != null) {
+                throw new IllegalStateException("Live Docker log capture failed.", failure);
+            }
+        }
+
+        private void closeOutputs() {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            try {
+                stdout.close();
+            } catch (IOException exception) {
+                failure = exception;
+            }
+            try {
+                stderr.close();
+            } catch (IOException exception) {
+                failure = exception;
+            }
         }
     }
 }

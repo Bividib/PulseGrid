@@ -4,7 +4,10 @@ import com.pulsegrid.common.domain.WorkerStatus;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
+import com.pulsegrid.common.events.WorkerActiveAttempt;
+import com.pulsegrid.common.events.WorkerSystemInformation;
 
 public record WorkerView(
         UUID workerId,
@@ -24,6 +27,11 @@ public record WorkerView(
         boolean busy,
         Map<String, String> tags,
         Instant observedAt,
-        Instant receivedAt
+        Instant receivedAt,
+        List<WorkerActiveAttempt> activeAttempts,
+        double physicalCpuPercent,
+        long physicalMemoryUsedMb,
+        Instant sessionStartedAt,
+        WorkerSystemInformation systemInformation
 ) {
 }

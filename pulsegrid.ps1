@@ -22,13 +22,32 @@ $TranscriptStarted = $false
 $StartedThisRun = [System.Collections.Generic.List[string]]::new()
 $ContainersStartedThisRun = $false
 
-$Workers = @(
-    @{ Id = "20000000-0000-0000-0000-000000000001"; Name = "worker-eu-a"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
-    @{ Id = "20000000-0000-0000-0000-000000000002"; Name = "worker-eu-b"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
-    @{ Id = "20000000-0000-0000-0000-000000000003"; Name = "worker-eu-c"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
-    @{ Id = "20000000-0000-0000-0000-000000000004"; Name = "worker-am-a"; Region = "am"; Cpu = "2"; MemoryMb = "2048" },
-    @{ Id = "20000000-0000-0000-0000-000000000005"; Name = "worker-am-b"; Region = "am"; Cpu = "2"; MemoryMb = "2048" }
-)
+$TopologyPath = if ($env:PULSEGRID_LOCAL_TOPOLOGY_PATH) {
+    [IO.Path]::GetFullPath((Join-Path $Root $env:PULSEGRID_LOCAL_TOPOLOGY_PATH))
+} else {
+    Join-Path $Root "config\local-topology.json"
+}
+
+function Read-LocalWorkers {
+    if (-not (Test-Path -LiteralPath $TopologyPath)) {
+        throw "Local topology configuration was not found at '$TopologyPath'."
+    }
+    $topology = Get-Content -LiteralPath $TopologyPath -Raw | ConvertFrom-Json
+    $regions = @{}
+    foreach ($cluster in $topology.clusters) { $regions[[string]$cluster.id] = [string]$cluster.region }
+    return @($topology.workers | Where-Object { $_.active } | ForEach-Object {
+        @{
+            Id = [string]$_.id
+            Name = [string]$_.name
+            Region = $regions[[string]$_.clusterId]
+            Cpu = [string]$_.cpu
+            MemoryMb = [string]$_.memoryMb
+            VramMb = [string]$_.vramMb
+        }
+    })
+}
+
+$Workers = Read-LocalWorkers
 
 function Initialize-Runtime {
     New-Item -ItemType Directory -Force -Path $PidDir, $LogDir | Out-Null
@@ -581,7 +600,12 @@ function Start-Stack {
         "PULSEGRID_SCHEDULER_LOCAL_POLICY",
         "PULSEGRID_EXECUTION_ALLOWED_IMAGE_PATTERNS",
         "PULSEGRID_ACTUATOR_PROMETHEUS_ENABLED"
+        "SOLACE_ADMIN_PASSWORD"
     )
+    $controlPlaneEnvironment["PULSEGRID_LOCAL_TOPOLOGY_PATH"] = $TopologyPath
+    $controlPlaneEnvironment["PULSEGRID_WORKER_JAR_PATH"] = $workerJar
+    $controlPlaneEnvironment["PULSEGRID_RUNTIME_DIRECTORY"] = $RuntimeDir
+    $controlPlaneEnvironment["PULSEGRID_LOCAL_RUNTIME_MANAGEMENT_ENABLED"] = "true"
     $workerEnvironment = Get-ChildEnvironment -DotEnv $dotEnv -Names @(
         "PULSEGRID_EXECUTION_ALLOWED_IMAGE_PATTERNS"
     )
@@ -613,6 +637,7 @@ Remove-Item Env:DEBUG -ErrorAction SilentlyContinue
 `$env:CLUSTER_REGION = '$($worker.Region)'
 `$env:WORKER_CPU = '$($worker.Cpu)'
 `$env:WORKER_MEMORY_MB = '$($worker.MemoryMb)'
+`$env:WORKER_VRAM_MB = '$($worker.VramMb)'
 `$env:SOLACE_HOST = 'tcp://localhost:55555'
 `$env:SOLACE_VPN = 'pulsegrid'
 `$env:SOLACE_USERNAME = 'pulsegrid-worker'

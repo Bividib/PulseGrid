@@ -66,6 +66,9 @@ public class JdbcClusterCapacitySnapshotRepository implements ClusterCapacitySna
 
     private Map<String, Object> payload(ClusterCapacitySnapshot snapshot) {
         Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("worker_total_cpu", snapshot.workerTotalCpu());
+        payload.put("worker_total_memory_mb", snapshot.workerTotalMemoryMb());
+        payload.put("worker_total_vram_mb", snapshot.workerTotalVramMb());
         payload.put("available_cpu", snapshot.availableCpu());
         payload.put("available_memory_mb", snapshot.availableMemoryMb());
         payload.put("available_vram_mb", snapshot.availableVramMb());

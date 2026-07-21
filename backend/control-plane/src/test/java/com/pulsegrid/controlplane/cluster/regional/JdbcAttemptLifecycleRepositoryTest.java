@@ -62,7 +62,11 @@ class JdbcAttemptLifecycleRepositoryTest {
         verify(jdbcTemplate, times(3)).update(sql.capture(), updates.capture());
         assertThat(sql.getAllValues().get(0)).contains(
                 "lease_expires_at = CAST(:startedAt AS timestamptz) + (s.timeout_seconds * INTERVAL '1 second')");
-        assertThat(((MapSqlParameterSource) updates.getAllValues().get(0)).getValue("status")).isEqualTo("RUNNING");
+        MapSqlParameterSource attemptUpdate = (MapSqlParameterSource) updates.getAllValues().get(0);
+        assertThat(attemptUpdate.getValue("status")).isEqualTo("RUNNING");
+        assertThat(attemptUpdate.getValue("stdoutPath")).isEqualTo("stdout.log");
+        assertThat(attemptUpdate.getValue("stderrPath")).isEqualTo("stderr.log");
+        assertThat(attemptUpdate.getValue("artifactDir")).isEqualTo("artifact-dir");
         assertThat(((MapSqlParameterSource) updates.getAllValues().get(1)).getValue("status")).isEqualTo("RUNNING");
     }
 
@@ -204,6 +208,9 @@ class JdbcAttemptLifecycleRepositoryTest {
                 1,
                 fencingToken,
                 "container-1",
+                "stdout.log",
+                "stderr.log",
+                "artifact-dir",
                 NOW
         );
     }

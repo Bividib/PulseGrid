@@ -48,6 +48,8 @@ test("every authenticated user can invoke durable topology controls", async ({ p
   await expect(page.getByText("Cluster is drained with no active attempts.", { exact: true })).toBeVisible();
   await page.goto(`/#/workers/${workerId}`);
   await page.getByRole("button", { name: "Restart worker" }).click();
+  await expect(page.getByRole("alertdialog", { name: "Restart this worker?" })).toBeVisible();
+  await page.getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByText(/Restart command accepted/)).toBeVisible();
   await expect(page).toHaveScreenshot("operator-worker-detail.png", { animations: "disabled", caret: "hide", fullPage: true });
   expect(writes.map(write => `${write.method} ${write.path}`)).toContain(`POST /api/clusters/${clusterId}/drain`);

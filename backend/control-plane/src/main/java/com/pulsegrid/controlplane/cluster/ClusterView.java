@@ -8,5 +8,6 @@ import java.util.UUID;
 public record ClusterView(UUID clusterId, String name, String region, ClusterStatus status,
         Integer totalCpu, Integer totalMemoryMb, Integer totalVramMb,
         Integer availableCpu, Integer availableMemoryMb, Integer availableVramMb,
+        Integer workerTotalCpu, Integer workerTotalMemoryMb, Integer workerTotalVramMb,
         int queueDepth, int healthyWorkerCount, int runningAttemptCount, int workerCount,
         Instant lastCapacityReportAt, boolean capacityStale, Map<String,String> tags) {}

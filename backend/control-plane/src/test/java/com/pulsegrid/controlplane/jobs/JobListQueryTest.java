@@ -38,6 +38,6 @@ class JobListQueryTest {
     }
 
     private JobListQuery query(List<String> statuses, int page, int size, String sort) {
-        return new JobListQuery(null, statuses, null, null, null, null, page, size, sort);
+        return new JobListQuery(null, statuses, null, null, null, null, null, page, size, sort);
     }
 }

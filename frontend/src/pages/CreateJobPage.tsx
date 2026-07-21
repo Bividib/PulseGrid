@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type MouseEvent,
+} from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -199,7 +205,8 @@ export function CreateJobPage() {
     }
     return true;
   }
-  function next() {
+  function next(event: MouseEvent<HTMLButtonElement>) {
+    event.preventDefault();
     if (validate(step)) setStep((current) => Math.min(3, current + 1));
   }
   function submit(event: FormEvent) {
@@ -615,12 +622,22 @@ export function CreateJobPage() {
             Save draft
           </button>
           {step < 3 ? (
-            <button className="button" type="button" onClick={next}>
+            <button
+              className="button"
+              key="next-step"
+              type="button"
+              onClick={next}
+            >
               Next
               <ArrowRight size={17} />
             </button>
           ) : (
-            <button className="button" disabled={mutation.isPending}>
+            <button
+              className="button"
+              key="submit-job"
+              type="submit"
+              disabled={mutation.isPending}
+            >
               {mutation.isPending ? "Submitting…" : "Submit job"}
               <ArrowRight size={17} />
             </button>

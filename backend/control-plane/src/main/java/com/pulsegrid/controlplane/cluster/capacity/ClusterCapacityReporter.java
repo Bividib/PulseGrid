@@ -62,6 +62,9 @@ public class ClusterCapacityReporter {
         return new ClusterCapacitySnapshot(
                 clusterId,
                 region,
+                totalCpu,
+                totalMemoryMb,
+                totalVramMb,
                 Math.min(reportedAvailableCpu, durableCpu),
                 Math.min(reportedAvailableMemoryMb, durableMemoryMb),
                 minNullable(reportedAvailableVramMb, durableVramMb),

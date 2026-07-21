@@ -15,7 +15,12 @@ public class NoopAttemptLifecyclePublisher implements AttemptLifecyclePublisher 
     private static final Logger log = LoggerFactory.getLogger(NoopAttemptLifecyclePublisher.class);
 
     @Override
-    public void publishStarted(RunAttemptCommand command, String executionId, Instant startedAt) {
+    public void publishStarted(
+            RunAttemptCommand command,
+            AttemptArtifactPaths paths,
+            String executionId,
+            Instant startedAt
+    ) {
         log.info("JMS disabled; not publishing attempt.started for attempt {}.", command.attemptId());
     }
 

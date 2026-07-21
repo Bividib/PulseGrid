@@ -116,7 +116,7 @@ class ReleaseBoundaryPostgresIntegrationTest {
 
         JobSubmissionService service = jobQueryService();
         JobListQuery firstPage = new JobListQuery(
-                null, List.of(), null, null, null, null, 0, 10, "createdAt,desc");
+                null, List.of(), null, null, null, null, null, 0, 10, "createdAt,desc");
 
         JobPage europe = service.listForCluster(owner, EUROPE_CLUSTER, firstPage);
         JobPage americas = service.listForCluster(owner, AMERICAS_CLUSTER, firstPage);
@@ -206,6 +206,19 @@ class ReleaseBoundaryPostgresIntegrationTest {
                 .isInstanceOf(java.util.NoSuchElementException.class);
         service.markRead(owner, ownerPage.items().getFirst().id());
         assertThat(service.list(owner, false, 0, 20).unreadCount()).isZero();
+        assertThatThrownBy(() -> service.delete(anotherOwner, ownerPage.items().getFirst().id()))
+                .isInstanceOf(java.util.NoSuchElementException.class);
+        service.delete(owner, ownerPage.items().getFirst().id());
+        assertThat(service.list(owner, false, 0, 20).items()).isEmpty();
+
+        UUID secondJobId = createJob(owner, "notification-job-two", "eu", EUROPE_CLUSTER, "SUCCEEDED", null);
+        jdbc.update("""
+                INSERT INTO job_events(id,job_id,event_type,payload,created_at)
+                VALUES (?,?,'attempt.completed','{}'::jsonb,now())
+                """, UUID.randomUUID(), secondJobId);
+        service.projectJobEvents();
+        assertThat(service.deleteAll(owner)).isEqualTo(1);
+        assertThat(service.list(owner, false, 0, 20).items()).isEmpty();
     }
 
     @Test

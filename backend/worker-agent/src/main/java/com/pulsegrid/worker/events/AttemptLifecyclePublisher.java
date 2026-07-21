@@ -6,7 +6,12 @@ import com.pulsegrid.worker.artifacts.AttemptArtifactPaths;
 import java.time.Instant;
 
 public interface AttemptLifecyclePublisher {
-    void publishStarted(RunAttemptCommand command, String executionId, Instant startedAt);
+    void publishStarted(
+            RunAttemptCommand command,
+            AttemptArtifactPaths paths,
+            String executionId,
+            Instant startedAt
+    );
 
     void publishCompleted(RunAttemptCommand command, AttemptArtifactPaths paths, Instant finishedAt);
 

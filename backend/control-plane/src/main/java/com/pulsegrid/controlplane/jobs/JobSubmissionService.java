@@ -178,6 +178,10 @@ public class JobSubmissionService {
         if (!query.statuses().isEmpty()) { where.append(" AND j.status IN (:statuses)"); params.addValue("statuses", query.statuses()); }
         if (exactClusterId != null) { where.append(" AND a.cluster_id=:clusterId"); params.addValue("clusterId", exactClusterId); }
         else if (query.region()!=null && !query.region().isBlank()) { where.append(" AND c.region=:region"); params.addValue("region",query.region()); }
+        if (query.workerId()!=null) {
+            where.append(" AND EXISTS (SELECT 1 FROM job_attempts worker_attempt WHERE worker_attempt.job_id=j.id AND worker_attempt.worker_id=:workerId)");
+            params.addValue("workerId", query.workerId());
+        }
         if (query.priority()!=null) { where.append(" AND s.priority=:priority"); params.addValue("priority",query.priority()); }
         if (query.createdFrom()!=null) { where.append(" AND j.created_at>=:createdFrom"); params.addValue("createdFrom",timestamp(query.createdFrom())); }
         if (query.createdTo()!=null) { where.append(" AND j.created_at<=:createdTo"); params.addValue("createdTo",timestamp(query.createdTo())); }

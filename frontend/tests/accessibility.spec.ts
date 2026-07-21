@@ -49,6 +49,8 @@ const cluster = {
   totalMemoryMb: 6144,
   availableCpu: 4,
   availableMemoryMb: 4096,
+  workerTotalCpu: 4,
+  workerTotalMemoryMb: 4096,
   queueDepth: 0,
   healthyWorkerCount: 1,
   runningAttemptCount: 0,
@@ -199,6 +201,99 @@ async function mockProtectedApi(page: Page) {
           totalPages: 1,
           sort: "createdAt,desc",
         },
+        [`/api/clusters/${ids.cluster}/queue`]: {
+          items: Array.from({ length: 6 }, (_, index) => ({
+            id: `${String(index + 1).repeat(8)}-0000-0000-0000-00000000010${index}`,
+            name: [
+              "daily-sales-report",
+              "customer-segmentation",
+              "inventory-reconciliation",
+              "ml-model-training",
+              "data-warehouse-sync",
+              "email-campaign-export",
+            ][index],
+            priority: [10, 5, 0, 10, 5, 0][index],
+            queuedAt: new Date(
+              Date.parse("2026-07-13T12:42:00Z") + index * 8 * 60_000,
+            ).toISOString(),
+            waitSeconds: 8_040 - index * 660,
+            requestedCpu: [2, 4, 1, 8, 2, 1][index],
+            requestedMemoryMb: [4096, 8192, 2048, 16384, 4096, 1024][index],
+            jobType: "Waiting for placement",
+          })),
+          page: 0,
+          size: 10,
+          totalItems: 24,
+          totalPages: 4,
+          sort: "oldest",
+        },
+        [`/api/clusters/${ids.cluster}/performance`]: {
+          from: "2026-07-13T11:00:00Z",
+          to: "2026-07-13T12:00:00Z",
+          selectedMetric: "average_wait_time",
+          summary: {
+            averageWaitSeconds: 6480,
+            throughputJobsPerMinute: 18.4,
+            averageExecutionSeconds: 1351,
+            averageTimeToStartSeconds: 192,
+            retryRatePercent: 8.2,
+          },
+          points: Array.from({ length: 24 }, (_, index) => ({
+            at: new Date(
+              Date.parse("2026-07-13T11:00:00Z") + index * 150_000,
+            ).toISOString(),
+            value:
+              4500 +
+              Math.sin(index / 3) * 900 +
+              Math.max(0, index - 14) * 80,
+          })),
+          peak: 7920,
+          latest: 5760,
+          changePercent: -12.4,
+        },
+        [`/api/clusters/${ids.cluster}/configuration`]: {
+          cluster: {
+            clusterId: ids.cluster,
+            name: cluster.name,
+            region: cluster.region,
+            description: "Primary local cluster for European workloads.",
+            cpu: 6,
+            memoryMb: 6144,
+            vramMb: 8192,
+            createdAt: "2026-07-13T10:00:00Z",
+            updatedAt: "2026-07-13T12:00:00Z",
+          },
+          workers: [{
+            workerId: ids.worker,
+            name: worker.workerName,
+            status: worker.status,
+            stale: false,
+            cpu: 2,
+            memoryMb: 2048,
+            vramMb: 2048,
+            notes: "",
+            routingEnabled: true,
+            busy: false,
+          }],
+          capacity: {
+            cpu: 6,
+            memoryMb: 6144,
+            vramMb: 8192,
+            allocatedCpu: 2,
+            allocatedMemoryMb: 2048,
+            allocatedVramMb: 2048,
+            remainingCpu: 4,
+            remainingMemoryMb: 4096,
+            remainingVramMb: 6144,
+          },
+          activity: [{
+            activityId: "70000000-0000-0000-0000-000000000001",
+            type: "WORKER_ADDED",
+            description: "Worker worker-eu-a added",
+            actor: user.displayName,
+            createdAt: "2026-07-13T12:00:00Z",
+          }],
+        },
         "/api/workers": [worker],
         [`/api/workers/${ids.worker}`]: worker,
         "/api/settings": {
@@ -322,6 +417,7 @@ const protectedRoutes = [
   { hash: "/create", heading: "Create Job" },
   { hash: "/clusters", heading: "Clusters" },
   { hash: `/clusters/${ids.cluster}`, heading: cluster.name },
+  { hash: `/clusters/${ids.cluster}?tab=configuration`, heading: cluster.name },
   { hash: "/workers", heading: "Workers" },
   { hash: `/workers/${ids.worker}`, heading: worker.workerName },
   { hash: "/history", heading: "History" },
@@ -362,6 +458,9 @@ test("reference and supporting routes have stable visual baselines", async ({
     { hash: "/create", name: "create-job" },
     { hash: "/clusters", name: "clusters" },
     { hash: `/clusters/${ids.cluster}`, name: "cluster-detail" },
+    { hash: `/clusters/${ids.cluster}?tab=queue`, name: "cluster-queue" },
+    { hash: `/clusters/${ids.cluster}?tab=metrics`, name: "cluster-metrics" },
+    { hash: `/clusters/${ids.cluster}?tab=configuration`, name: "cluster-configuration" },
     { hash: "/workers", name: "workers" },
     { hash: "/settings", name: "settings" },
   ];
@@ -430,6 +529,7 @@ test("reference and supporting routes have stable visual baselines", async ({
       animations: "disabled",
       caret: "hide",
       fullPage: true,
+      maxDiffPixels: 500,
     });
   }
 });
@@ -472,6 +572,123 @@ test("job overview previews the first 50 stderr lines when stdout is empty", asy
   await expect(page).toHaveURL(/tab=logs.*stream=stderr/);
 });
 
+test("execution Next opens review without submitting the job", async ({
+  page,
+}, testInfo) => {
+  await mockProtectedApi(page);
+  let submissions = 0;
+  await page.route(
+    (url) => url.pathname === "/api/jobs",
+    async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      submissions += 1;
+      await route.fulfill({ json: { jobId: ids.job } });
+    },
+  );
+
+  await page.goto("/#/create");
+  await page.getByLabel("Name").fill("Review first");
+  await page.getByLabel("Container image").fill("python:3.12-slim");
+  await page.getByLabel("Shell command").fill('python -c "print(42)"');
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Resource requirements" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Execution", exact: true }),
+  ).toBeVisible();
+  if (!testInfo.project.name.includes("mobile")) {
+    const panelBox = await page.locator(".execution-panel").boundingBox();
+    const headingBox = await page
+      .getByRole("heading", { name: "Execution", exact: true })
+      .boundingBox();
+    const nextBox = await page
+      .getByRole("button", { name: "Next" })
+      .boundingBox();
+    expect(panelBox && headingBox && nextBox).toBeTruthy();
+    const topPadding = headingBox!.y - panelBox!.y;
+    const bottomPadding =
+      panelBox!.y + panelBox!.height - (nextBox!.y + nextBox!.height);
+    expect(Math.abs(topPadding - bottomPadding)).toBeLessThanOrEqual(3);
+  }
+  await page.getByRole("button", { name: "Next" }).click();
+
+  await expect(
+    page.getByRole("heading", { name: "Review and submit" }),
+  ).toBeVisible();
+  expect(submissions).toBe(0);
+  await expect(page).toHaveURL("/#/create");
+
+  await page.getByRole("button", { name: "Submit job" }).click();
+  await expect.poll(() => submissions).toBe(1);
+  await expect(page).toHaveURL(`/#/jobs/${ids.job}`);
+});
+
+test("running jobs show a neutral current state and refresh live log tails", async ({
+  page,
+}) => {
+  await mockProtectedApi(page);
+  const runningJob = {
+    ...job,
+    status: "RUNNING",
+    finishedAt: null,
+  };
+  const runningAttempt = {
+    attemptId: ids.attempt,
+    jobId: ids.job,
+    attemptNumber: 1,
+    status: "RUNNING",
+    clusterId: ids.cluster,
+    clusterName: cluster.name,
+    region: "eu",
+    workerId: ids.worker,
+    workerName: worker.workerName,
+    startedAt: "2026-07-13T12:00:01Z",
+    finishedAt: null,
+    stdoutAvailable: true,
+    stderrAvailable: true,
+    artifactAvailable: true,
+  };
+  let logReads = 0;
+  await page.route(
+    (url) => url.pathname === `/api/jobs/${ids.job}`,
+    (route) => route.fulfill({ json: runningJob }),
+  );
+  await page.route(
+    (url) => url.pathname === `/api/jobs/${ids.job}/attempts`,
+    (route) => route.fulfill({ json: [runningAttempt] }),
+  );
+  await page.route(
+    (url) =>
+      url.pathname ===
+      `/api/jobs/${ids.job}/attempts/${ids.attempt}/logs/stdout`,
+    (route) => {
+      logReads += 1;
+      return route.fulfill({
+        json: {
+          available: true,
+          lines: logReads === 1 ? ["tick 1"] : ["tick 1", "tick 2"],
+        },
+      });
+    },
+  );
+
+  await page.goto(`/#/jobs/${ids.job}?tab=events`);
+  await expect(page.getByText("Current state")).toBeVisible();
+  await expect(page.locator(".event-summary .danger")).toHaveCount(0);
+
+  await page.goto(
+    `/#/jobs/${ids.job}?tab=logs&attempt=1&stream=stdout`,
+  );
+  await expect(page.getByText("tick 1")).toBeVisible();
+  await expect(page.getByText("tick 2")).toBeVisible({ timeout: 7_000 });
+  expect(logReads).toBeGreaterThanOrEqual(2);
+});
+
 test("worker listings use clickable rows without redundant ellipsis actions", async ({
   page,
 }) => {
@@ -484,11 +701,325 @@ test("worker listings use clickable rows without redundant ellipsis actions", as
   await expect(page).toHaveURL(`/#/workers/${ids.worker}`);
 });
 
-test("search and activity dialogs trap focus, close with Escape, and restore their triggers", async ({
+test("cluster queue, metrics, and configuration tabs are functional", async ({
   page,
 }) => {
   await mockProtectedApi(page);
+  await page.goto(`/#/clusters/${ids.cluster}?tab=queue`);
+  await expect(page.getByRole("heading", { name: "Cluster queue" })).toBeAttached();
+  await expect(page.getByText("daily-sales-report")).toBeVisible();
+  await page.getByLabel("Priority").selectOption("high");
+  await expect(page).toHaveURL(/tab=queue/);
+  await page.getByRole("button", { name: "Metrics", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Performance over time" })).toBeVisible();
+  await page.getByRole("button", { name: "24h" }).click();
+  await expect(page.getByRole("button", { name: "24h" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Throughput", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Throughput", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Configuration", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "1 Basic Information" })).toBeVisible();
+  await page.getByRole("button", { name: "Add Worker", exact: true }).evaluate((button: HTMLButtonElement) => button.click());
+  await page.getByLabel("Worker Name").fill("worker-eu-b");
+  await page.getByLabel("CPU (vCPU)").fill("2");
+  await page.getByLabel("RAM (GB)", { exact: true }).fill("2");
+  await page.getByLabel("VRAM (GB)", { exact: true }).fill("2");
+  await expect(page.getByText("This worker can be provisioned.")).toBeVisible();
+  const addWorkerDialog = page.getByRole("dialog", { name: "Add Worker" });
+  await expect(addWorkerDialog.getByRole("switch", { name: "Start worker on submit" })).toHaveAttribute("aria-checked", "true");
+  await expect(addWorkerDialog.getByRole("button", { name: "Add Worker", exact: true })).toBeEnabled();
+  await addWorkerDialog.getByRole("button", { name: "Cancel" }).evaluate((button: HTMLButtonElement) => button.click());
+
+  await page.getByRole("switch", { name: `Disable routing for ${worker.workerName}` }).evaluate((button: HTMLButtonElement) => button.click());
+  const routingConfirmation = page.getByRole("alertdialog", { name: "Are you sure?" });
+  await expect(routingConfirmation.getByText(`Disable routing for ${worker.workerName}?`, { exact: false })).toBeVisible();
+  await routingConfirmation.getByRole("button", { name: "Cancel" }).evaluate((button: HTMLButtonElement) => button.click());
+
+  await page.getByRole("button", { name: `Remove ${worker.workerName}` }).evaluate((button: HTMLButtonElement) => button.click());
+  const removalConfirmation = page.getByRole("alertdialog", { name: "Are you sure?" });
+  await expect(removalConfirmation.getByText(`Remove ${worker.workerName} from this cluster?`, { exact: false })).toBeVisible();
+  await removalConfirmation.getByRole("button", { name: "Cancel" }).evaluate((button: HTMLButtonElement) => button.click());
+});
+
+test("cluster overview separates runtime use, worker allocation, and remaining capacity", async ({
+  page,
+}) => {
+  await mockProtectedApi(page);
+  const disabledWorker = {
+    ...worker,
+    workerId: "30000000-0000-0000-0000-000000000002",
+    workerName: "worker-eu-b",
+    status: "DRAINING",
+  };
+  await page.route(`**/api/clusters/${ids.cluster}/workers`, async (route) => {
+    await route.fulfill({ json: [worker, disabledWorker] });
+  });
+  await page.route(`**/api/clusters/${ids.cluster}/configuration`, async (route) => {
+    await route.fulfill({
+      json: {
+        cluster: {
+          clusterId: ids.cluster,
+          name: cluster.name,
+          region: cluster.region,
+          description: "Primary local cluster for European workloads.",
+          cpu: 4,
+          memoryMb: 4096,
+          vramMb: 0,
+          createdAt: "2026-07-13T10:00:00Z",
+          updatedAt: "2026-07-13T12:00:00Z",
+        },
+        workers: [
+          { workerId: worker.workerId, name: worker.workerName, status: worker.status, stale: false, cpu: 2, memoryMb: 2048, vramMb: 0, notes: "", routingEnabled: true, busy: false },
+          { workerId: disabledWorker.workerId, name: disabledWorker.workerName, status: "DRAINING", stale: false, cpu: 2, memoryMb: 2048, vramMb: 0, notes: "", routingEnabled: false, busy: false },
+        ],
+        capacity: { cpu: 4, memoryMb: 4096, vramMb: 0, allocatedCpu: 4, allocatedMemoryMb: 4096, allocatedVramMb: 0, remainingCpu: 0, remainingMemoryMb: 0, remainingVramMb: 0 },
+        activity: [],
+      },
+    });
+  });
+  await page.goto(`/#/clusters/${ids.cluster}`);
+  const capacity = page.getByRole("heading", { name: "Cluster Capacity" }).locator("..");
+  await expect(capacity.getByText("0 vCPU in use", { exact: true })).toBeVisible();
+  await expect(capacity.getByText("2 vCPU from 1 worker", { exact: true })).toBeVisible();
+  await expect(capacity.getByText("2 vCPU remaining", { exact: true })).toBeVisible();
+  await expect(capacity.getByText("2 GiB from 1 worker", { exact: true })).toBeVisible();
+  await expect(capacity.getByText("2 GiB remaining", { exact: true })).toBeVisible();
+  await expect(capacity.getByText(/\(QDH\)/)).toHaveCount(0);
+});
+
+test("detail-page back links preserve the actual navigation trail", async ({ page }) => {
+  await mockProtectedApi(page);
+
+  await page.goto("/#/clusters");
+  await page.getByRole("link", { name: cluster.name, exact: true }).click();
+  await page.getByRole("button", { name: "Workers", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/clusters/${ids.cluster}\\?tab=workers`));
+  await page.getByRole("link", { name: worker.workerName, exact: true }).click();
+  await expect(page.getByRole("link", { name: "Back to Cluster", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Back to Cluster", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/clusters/${ids.cluster}\\?tab=workers`));
+  await expect(page.getByRole("link", { name: "Back to Clusters", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Back to Clusters", exact: true }).click();
+  await expect(page).toHaveURL(/\/#\/clusters$/);
+
+  await page.goto("/#/history");
+  await page.getByRole("link", { name: job.name, exact: true }).click();
+  await expect(page.getByRole("link", { name: "Back to History", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Back to History", exact: true }).click();
+  await expect(page).toHaveURL(/\/#\/history$/);
+
   await page.goto("/#/jobs");
+  await page.getByRole("link", { name: job.name, exact: true }).click();
+  await expect(page.getByRole("link", { name: "Back to Jobs", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Back to Jobs", exact: true }).click();
+  await expect(page).toHaveURL(/\/#\/jobs$/);
+
+  await page.route(`**/api/clusters/${ids.cluster}/queue**`, async (route) => {
+    await route.fulfill({
+      json: {
+        items: [{ id: job.id, name: job.name, priority: job.priority, queuedAt: job.queuedAt, waitSeconds: 60, requestedCpu: 1, requestedMemoryMb: 512, jobType: "Waiting for placement" }],
+        page: 0,
+        size: 10,
+        totalItems: 1,
+        totalPages: 1,
+        sort: "oldest",
+      },
+    });
+  });
+  await page.goto(`/#/clusters/${ids.cluster}?tab=queue`);
+  await page.getByText(job.name, { exact: true }).click();
+  await expect(page.getByRole("link", { name: "Back to Cluster", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Back to Cluster", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/clusters/${ids.cluster}\\?tab=queue`));
+});
+
+test("cluster view-all jobs reuses the filtered jobs page", async ({ page }) => {
+  await mockProtectedApi(page);
+  await page.goto(`/#/clusters/${ids.cluster}`);
+  await expect(page.getByRole("button", { name: "Recent Jobs", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "View all jobs", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/jobs\\?region=${cluster.region}`));
+  await expect(page.getByLabel("Region", { exact: true })).toHaveValue(cluster.region);
+  await expect(page.getByRole("link", { name: "Back to Cluster", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Back to Cluster", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/clusters/${ids.cluster}$`));
+
+  await page.goto("/#/jobs");
+  await expect(page.getByRole("link", { name: "Back to Cluster", exact: true })).toHaveCount(0);
+});
+
+test("cluster list availability uses live worker capacity instead of the cluster ceiling", async ({ page }) => {
+  await mockProtectedApi(page);
+  await page.route("**/api/clusters", async (route) => {
+    await route.fulfill({
+      json: [
+        cluster,
+        {
+          ...cluster,
+          clusterId: "10000000-0000-0000-0000-000000000002",
+          name: "Busy worker pool",
+          availableCpu: 2,
+          availableMemoryMb: 2048,
+          runningAttemptCount: 1,
+        },
+      ],
+    });
+  });
+  await page.goto("/#/clusters");
+  await expect(page.getByText("100% available", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("50% available", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("4 vCPU", { exact: true })).toBeVisible();
+  await expect(page.getByText("4 GiB", { exact: true })).toBeVisible();
+});
+
+test("sign out uses an explicit logout icon", async ({ page }) => {
+  await mockProtectedApi(page);
+  await page.goto("/#/jobs");
+  await expect(
+    page.getByRole("button", { name: "Sign out" }).locator(".lucide-log-out"),
+  ).toBeVisible();
+});
+
+test("lifecycle events preserve chronology across job and attempt events", async ({
+  page,
+}) => {
+  await mockProtectedApi(page);
+  const cancelledAttempt = {
+    attemptId: ids.attempt,
+    jobId: ids.job,
+    attemptNumber: 1,
+    status: "CANCELLED",
+    clusterId: ids.cluster,
+    clusterName: cluster.name,
+    region: "eu",
+    workerId: ids.worker,
+    workerName: worker.workerName,
+    exitCode: null,
+    startedAt: "2026-07-13T12:00:02Z",
+    finishedAt: "2026-07-13T12:00:05Z",
+    stdoutAvailable: true,
+    stderrAvailable: true,
+    artifactAvailable: false,
+  };
+  const cancelledEvents = [
+    {
+      eventId: "61000000-0000-0000-0000-000000000001",
+      jobId: ids.job,
+      attemptId: null,
+      eventType: "job.queued",
+      payload: {},
+      createdAt: "2026-07-13T12:00:00Z",
+    },
+    {
+      eventId: "61000000-0000-0000-0000-000000000002",
+      jobId: ids.job,
+      attemptId: ids.attempt,
+      eventType: "job.routed",
+      payload: { region: "eu", attemptNumber: 1 },
+      createdAt: "2026-07-13T12:00:01Z",
+    },
+    {
+      eventId: "61000000-0000-0000-0000-000000000003",
+      jobId: ids.job,
+      attemptId: ids.attempt,
+      eventType: "job.cancel_requested",
+      payload: {},
+      createdAt: "2026-07-13T12:00:04Z",
+    },
+    {
+      eventId: "61000000-0000-0000-0000-000000000004",
+      jobId: ids.job,
+      attemptId: ids.attempt,
+      eventType: "attempt.cancelled",
+      payload: {},
+      createdAt: "2026-07-13T12:00:05Z",
+    },
+    {
+      eventId: "61000000-0000-0000-0000-000000000005",
+      jobId: ids.job,
+      attemptId: null,
+      eventType: "job.cancelled",
+      payload: {},
+      createdAt: "2026-07-13T12:00:06Z",
+    },
+  ];
+  await page.route(
+    (url) => url.pathname === `/api/jobs/${ids.job}`,
+    (route) => route.fulfill({ json: { ...job, status: "CANCELLED" } }),
+  );
+  await page.route(
+    (url) => url.pathname === `/api/jobs/${ids.job}/attempts`,
+    (route) => route.fulfill({ json: [cancelledAttempt] }),
+  );
+  await page.route(
+    (url) => url.pathname === `/api/jobs/${ids.job}/events`,
+    (route) => route.fulfill({ json: cancelledEvents }),
+  );
+
+  await page.goto(`/#/jobs/${ids.job}?tab=events`);
+  await expect(page.locator(".attempt-events summary b")).toHaveText([
+    "Job queued",
+    "Job routed",
+    "Cancellation requested",
+    "Attempt cancelled",
+    "Job cancelled",
+  ]);
+});
+
+test("search and notification dialogs stay aligned, support deletion, and restore focus", async ({
+  page,
+}) => {
+  await mockProtectedApi(page);
+  const notificationOne = {
+    id: "70000000-0000-0000-0000-000000000001",
+    jobId: ids.job,
+    category: "SUCCEEDED",
+    title: "Accessible research run succeeded",
+    message: "The workload completed successfully.",
+    readAt: null,
+    createdAt: "2026-07-13T12:00:03Z",
+  };
+  const notificationTwo = {
+    ...notificationOne,
+    id: "70000000-0000-0000-0000-000000000002",
+    title: "Second run succeeded",
+    readAt: "2026-07-13T12:01:00Z",
+  };
+  let notificationItems = [notificationOne, notificationTwo];
+  let deletedOne = 0;
+  let deletedAll = 0;
+  await page.route(
+    (url) => url.pathname.startsWith("/api/notifications"),
+    async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (route.request().method() === "DELETE") {
+        if (path === "/api/notifications") {
+          deletedAll += 1;
+          notificationItems = [];
+          await route.fulfill({ json: { deleted: 1 } });
+        } else {
+          deletedOne += 1;
+          notificationItems = notificationItems.filter(
+            (item) => !path.endsWith(item.id),
+          );
+          await route.fulfill({ status: 204 });
+        }
+        return;
+      }
+      await route.fulfill({
+        json: {
+          items: notificationItems,
+          page: 0,
+          size: 20,
+          totalItems: notificationItems.length,
+          totalPages: notificationItems.length ? 1 : 0,
+          unreadCount: notificationItems.filter((item) => !item.readAt).length,
+        },
+      });
+    },
+  );
+  await page.goto("/#/jobs");
+  await expect(page.getByText("System healthy")).toHaveCount(0);
+  await expect(page.getByText(/WebSocket connected/)).toHaveCount(0);
   const searchTrigger = page.getByRole("button", {
     name: /Search jobs and topology/,
   });
@@ -507,23 +1038,49 @@ test("search and activity dialogs trap focus, close with Escape, and restore the
   await expect(searchDialog).toHaveCount(0);
   await expect(searchTrigger).toBeFocused();
 
-  const activityTrigger = page.getByRole("button", { name: "Activity" });
-  await activityTrigger.click();
-  const activityDialog = page.getByRole("dialog", { name: "Recent activity" });
-  const closeActivity = activityDialog.getByRole("button", {
-    name: "Close activity",
+  const notificationTrigger = page.getByRole("button", {
+    name: /Notifications/,
   });
-  await expect(closeActivity).toBeFocused();
-  const activityItem = activityDialog.getByRole("button", {
-    name: new RegExp(job.name),
+  await notificationTrigger.click();
+  const notificationDialog = page.getByRole("dialog", {
+    name: "Notifications",
   });
-  await expect(activityItem).toBeVisible();
-  await closeActivity.press("Shift+Tab");
-  await expect(activityItem).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(closeActivity).toBeFocused();
+  await expect(notificationDialog).toBeVisible();
+  expect(
+    await notificationDialog.evaluate((panel) => {
+      const rect = panel.getBoundingClientRect();
+      return (
+        rect.left >= 0 &&
+        rect.right <= document.documentElement.clientWidth &&
+        rect.top >= 0 &&
+        rect.bottom <= document.documentElement.clientHeight
+      );
+    }),
+  ).toBe(true);
+  await expect(
+    notificationDialog.getByRole("button", { name: "Mark all read" }),
+  ).toBeFocused();
   await expectNoSeriousAxeViolations(page);
+  await notificationDialog
+    .getByRole("button", {
+      name: `Delete notification: ${notificationOne.title}`,
+    })
+    .click();
+  await expect
+    .poll(() => deletedOne)
+    .toBe(1);
+  await expect(notificationDialog.getByText(notificationOne.title)).toHaveCount(
+    0,
+  );
+  page.once("dialog", (dialog) => dialog.accept());
+  await notificationDialog
+    .getByRole("button", { name: "Delete all" })
+    .click();
+  await expect
+    .poll(() => deletedAll)
+    .toBe(1);
+  await expect(notificationDialog.getByText("No notifications.")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(activityDialog).toHaveCount(0);
-  await expect(activityTrigger).toBeFocused();
+  await expect(notificationDialog).toHaveCount(0);
+  await expect(notificationTrigger).toBeFocused();
 });

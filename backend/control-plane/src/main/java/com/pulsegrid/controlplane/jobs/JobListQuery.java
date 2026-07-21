@@ -6,9 +6,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
+import java.util.UUID;
 import com.pulsegrid.common.domain.JobStatus;
 
-public record JobListQuery(String q, List<String> statuses, String region, Integer priority,
+public record JobListQuery(String q, List<String> statuses, String region, UUID workerId, Integer priority,
                            Instant createdFrom, Instant createdTo, int page, int size, String sort) {
     private static final Map<String, String> SORT_COLUMNS = Map.of(
             "createdAt", "j.created_at", "queuedAt", "j.queued_at", "startedAt", "j.started_at",

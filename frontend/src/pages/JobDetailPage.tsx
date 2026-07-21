@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
-  ArrowLeft,
   Ban,
   CheckCircle2,
   ChevronRight,
@@ -30,6 +29,10 @@ import {
 } from "../lib/format";
 import { qk } from "../lib/queryKeys";
 import { Empty, ErrorState, Loading } from "./States";
+import {
+  ContextualBackLink,
+  navigationState,
+} from "../components/navigation/ContextualBackLink";
 
 const tabs = [
   "overview",
@@ -54,6 +57,7 @@ function attemptLabel(attempt: Attempt) {
 }
 
 export function JobDetailPage() {
+  const location = useLocation();
   const { jobId: id = "" } = useParams<{ jobId: string }>();
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") ?? "overview";
@@ -67,6 +71,17 @@ export function JobDetailPage() {
     queryKey: qk.attempts(id),
     queryFn: () => jobsApi.attempts(id),
     retry: false,
+    refetchInterval: (query) => {
+      const current = query.state.data as Attempt[] | undefined;
+      return current?.some(
+        (attempt) =>
+          !["SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT", "LOST"].includes(
+            attempt.status,
+          ),
+      )
+        ? 3_000
+        : false;
+    },
   });
   const events = useQuery({
     queryKey: qk.events(id),
@@ -130,6 +145,14 @@ export function JobDetailPage() {
       };
     },
     enabled: tab === "overview" && previewStreams.length > 0,
+    refetchInterval:
+      tab === "overview" &&
+      selected &&
+      !["SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT", "LOST"].includes(
+        selected.status,
+      )
+        ? 3_000
+        : false,
   });
   const cancel = useMutation({
     mutationFn: () => jobsApi.cancel(id),
@@ -146,9 +169,11 @@ export function JobDetailPage() {
   }
   return (
     <main className="page job-detail-page">
-      <Link className="back-link job-back-link" to="/jobs">
-        <ArrowLeft size={16} /> Back to Jobs
-      </Link>
+      <ContextualBackLink
+        className="back-link job-back-link"
+        fallbackTo="/jobs"
+        fallbackLabel="Jobs"
+      />
       <header className="page-title job-detail-header">
         <div>
           <div className="title-status">
@@ -198,7 +223,10 @@ export function JobDetailPage() {
               <>
                 {" "}
                 ·{" "}
-                <Link to={`/workers/${value.workerId}`}>
+                <Link
+                  to={`/workers/${value.workerId}`}
+                  state={navigationState(location, "Job")}
+                >
                   {value.workerName}
                 </Link>
               </>
@@ -836,6 +864,34 @@ function EventHistory({
   const ungrouped = orderedEvents.filter(
     (event) => !event.attemptId || !attemptIds.has(event.attemptId),
   );
+  const eventTimeline = [
+    ...attempts.map((attempt) => {
+      const attemptEvents = orderedEvents.filter(
+        (event) => event.attemptId === attempt.attemptId,
+      );
+      return {
+        kind: "attempt" as const,
+        timestamp: new Date(
+          attemptEvents[0]?.createdAt ??
+            attempt.startedAt ??
+            attempt.finishedAt ??
+            job.createdAt,
+        ).getTime(),
+        attempt,
+        events: attemptEvents,
+      };
+    }),
+    ...ungrouped.map((event) => ({
+      kind: "event" as const,
+      timestamp: new Date(event.createdAt).getTime(),
+      event,
+    })),
+  ].sort((a, b) => {
+    const chronological = a.timestamp - b.timestamp;
+    if (chronological) return chronological;
+    if (a.kind === b.kind) return 0;
+    return a.kind === "attempt" ? -1 : 1;
+  });
   const outcome =
     job.status === "DEAD_LETTER"
       ? "Dead lettered"
@@ -843,6 +899,14 @@ function EventHistory({
           .toLowerCase()
           .replace(/^./, (value) => value.toUpperCase());
   const successfulOutcome = ["SUCCEEDED", "COMPLETED"].includes(job.status);
+  const failedOutcome = [
+    "FAILED",
+    "DEAD_LETTER",
+    "TIMED_OUT",
+    "LOST",
+  ].includes(job.status);
+  const terminalOutcome =
+    successfulOutcome || failedOutcome || job.status === "CANCELLED";
   return (
     <section className="panel event-history-panel">
       <h2>Safe lifecycle events</h2>
@@ -857,11 +921,15 @@ function EventHistory({
         <div>
           {successfulOutcome ? (
             <CheckCircle2 className="success" />
-          ) : (
+          ) : failedOutcome ? (
             <XCircle className="danger" />
+          ) : job.status === "CANCELLED" ? (
+            <Ban className="warning" />
+          ) : (
+            <Clock3 className="success" />
           )}
           <span>
-            <small>Final outcome</small>
+            <small>{terminalOutcome ? "Final outcome" : "Current state"}</small>
             <b>{outcome}</b>
           </span>
         </div>
@@ -875,19 +943,19 @@ function EventHistory({
         </div>
       </div>
       <div className="attempt-events">
-        {attempts.map((attempt) => {
-          const attemptEvents = orderedEvents.filter(
-            (event) => event.attemptId === attempt.attemptId,
-          );
-          return (
-            <section className="attempt-event-card" key={attempt.attemptId}>
+        {eventTimeline.map((entry) =>
+          entry.kind === "attempt" ? (
+            <section
+              className="attempt-event-card"
+              key={entry.attempt.attemptId}
+            >
               <header>
-                <h3>Attempt {attempt.attemptNumber}</h3>
-                <StatusBadge status={attempt.status} />
-                <span>Started {formatDateTime(attempt.startedAt)}</span>
+                <h3>Attempt {entry.attempt.attemptNumber}</h3>
+                <StatusBadge status={entry.attempt.status} />
+                <span>Started {formatDateTime(entry.attempt.startedAt)}</span>
               </header>
-              {attemptEvents.length ? (
-                attemptEvents.map((event) => (
+              {entry.events.length ? (
+                entry.events.map((event) => (
                   <EventRow event={event} key={event.eventId} />
                 ))
               ) : (
@@ -896,16 +964,15 @@ function EventHistory({
                 </p>
               )}
             </section>
-          );
-        })}
-        {ungrouped.map((event) => (
-          <section
-            className="attempt-event-card standalone-event"
-            key={event.eventId}
-          >
-            <EventRow event={event} />
-          </section>
-        ))}
+          ) : (
+            <section
+              className="attempt-event-card standalone-event"
+              key={entry.event.eventId}
+            >
+              <EventRow event={entry.event} />
+            </section>
+          ),
+        )}
       </div>
     </section>
   );

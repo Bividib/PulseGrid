@@ -1,15 +1,16 @@
-import type { CSSProperties } from "react";
-import { useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Link,
+  useLocation,
   useNavigate,
   useParams,
   useSearchParams,
 } from "react-router-dom";
 import {
-  ArrowLeft,
   ArrowRight,
+  CircuitBoard,
   Cpu,
   Ellipsis,
   MemoryStick,
@@ -30,6 +31,13 @@ import { RegionLabel, regionFlag } from "../components/ui/RegionLabel";
 import { formatDate, formatDateTime, formatTime } from "../lib/format";
 import { qk } from "../lib/queryKeys";
 import { Empty, ErrorState, Loading } from "./States";
+import { ClusterQueueTab } from "../features/clusters/ClusterQueueTab";
+import { ClusterMetricsTab } from "../features/clusters/ClusterMetricsTab";
+import { ClusterConfigurationTab } from "../features/clusters/ClusterConfigurationTab";
+import {
+  ContextualBackLink,
+  navigationState,
+} from "../components/navigation/ContextualBackLink";
 
 const used = (total?: number | null, available?: number | null) =>
   Math.max(0, (total ?? 0) - (available ?? 0));
@@ -59,6 +67,7 @@ function update(
 
 function ClusterTable({ rows }: { rows: Cluster[] }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const all = rows.length > 0 && rows.every((c) => selected.has(c.clusterId));
   const select = (id: string, checked: boolean) =>
@@ -104,7 +113,7 @@ function ClusterTable({ rows }: { rows: Cluster[] }) {
             <Server size={19} />
           </i>
           <span>
-            <Link to={`/clusters/${c.clusterId}`}>{c.name}</Link>
+            <Link to={`/clusters/${c.clusterId}`} state={navigationState(location, "Clusters")}>{c.name}</Link>
             <small>{c.region}</small>
           </span>
         </span>
@@ -138,34 +147,36 @@ function ClusterTable({ rows }: { rows: Cluster[] }) {
     {
       key: "cpu",
       header: "Available CPU",
-      cell: (c) => (
-        <span className="capacity-cell">
-          <b>{c.availableCpu ?? 0} vCPU</b>
-          <small>{percent(c.availableCpu, c.totalCpu)}% available</small>
-          <i>
-            <b style={{ width: `${percent(c.availableCpu, c.totalCpu)}%` }} />
-          </i>
-        </span>
-      ),
+      cell: (c) => {
+        const available = percent(
+          c.availableCpu,
+          c.workerTotalCpu ?? c.totalCpu,
+        );
+        return (
+          <span className="capacity-cell">
+            <b>{c.availableCpu ?? 0} vCPU</b>
+            <small>{available}% available</small>
+            <i><b style={{ width: `${available}%` }} /></i>
+          </span>
+        );
+      },
     },
     {
       key: "memory",
       header: "Memory",
-      cell: (c) => (
-        <span className="capacity-cell">
-          <b>{memory(c.availableMemoryMb)}</b>
-          <small>
-            {percent(c.availableMemoryMb, c.totalMemoryMb)}% available
-          </small>
-          <i>
-            <b
-              style={{
-                width: `${percent(c.availableMemoryMb, c.totalMemoryMb)}%`,
-              }}
-            />
-          </i>
-        </span>
-      ),
+      cell: (c) => {
+        const available = percent(
+          c.availableMemoryMb,
+          c.workerTotalMemoryMb ?? c.totalMemoryMb,
+        );
+        return (
+          <span className="capacity-cell">
+            <b>{memory(c.availableMemoryMb)}</b>
+            <small>{available}% available</small>
+            <i><b style={{ width: `${available}%` }} /></i>
+          </span>
+        );
+      },
     },
     {
       key: "running",
@@ -189,7 +200,7 @@ function ClusterTable({ rows }: { rows: Cluster[] }) {
       columns={columns}
       rowKey={(c) => c.clusterId}
       caption="Regional clusters"
-      onRowActivate={(cluster) => navigate(`/clusters/${cluster.clusterId}`)}
+      onRowActivate={(cluster) => navigate(`/clusters/${cluster.clusterId}`, { state: navigationState(location, "Clusters") })}
     />
   );
 }
@@ -317,11 +328,14 @@ export function ClustersPage() {
 function WorkerTable({
   rows,
   clusterNames = {},
+  originLabel = "Workers",
 }: {
   rows: Worker[];
   clusterNames?: Record<string, string>;
+  originLabel?: string;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const all = rows.length > 0 && rows.every((w) => selected.has(w.workerId));
   const select = (id: string, checked: boolean) =>
@@ -367,7 +381,7 @@ function WorkerTable({
             <Network size={19} />
           </i>
           <span>
-            <Link to={`/workers/${w.workerId}`}>{w.workerName}</Link>
+            <Link to={`/workers/${w.workerId}`} state={navigationState(location, originLabel)}>{w.workerName}</Link>
           </span>
         </span>
       ),
@@ -462,7 +476,7 @@ function WorkerTable({
       columns={columns}
       rowKey={(w) => w.workerId}
       caption="Workers"
-      onRowActivate={(worker) => navigate(`/workers/${worker.workerId}`)}
+      onRowActivate={(worker) => navigate(`/workers/${worker.workerId}`, { state: navigationState(location, originLabel) })}
     />
   );
 }
@@ -605,7 +619,8 @@ export function WorkersPage() {
   );
 }
 
-function MiniJobs({ rows }: { rows: Job[] }) {
+function MiniJobs({ rows, originLabel = "Jobs" }: { rows: Job[]; originLabel?: string }) {
+  const location = useLocation();
   return (
     <div className="mini-table">
       <div className="mini-head">
@@ -615,7 +630,7 @@ function MiniJobs({ rows }: { rows: Job[] }) {
         <span>Started</span>
       </div>
       {rows.slice(0, 5).map((job) => (
-        <Link to={`/jobs/${job.id}`} key={job.id}>
+        <Link to={`/jobs/${job.id}`} state={navigationState(location, originLabel)} key={job.id}>
           <span>
             {job.name}
             <small>job_{job.id.slice(0, 8)}</small>
@@ -628,7 +643,8 @@ function MiniJobs({ rows }: { rows: Job[] }) {
     </div>
   );
 }
-function MiniWorkers({ rows }: { rows: Worker[] }) {
+function MiniWorkers({ rows, originLabel = "Workers" }: { rows: Worker[]; originLabel?: string }) {
+  const location = useLocation();
   return (
     <div className="mini-table worker-mini">
       <div className="mini-head">
@@ -638,7 +654,7 @@ function MiniWorkers({ rows }: { rows: Worker[] }) {
         <span>Memory</span>
       </div>
       {rows.slice(0, 5).map((worker) => (
-        <Link to={`/workers/${worker.workerId}`} key={worker.workerId}>
+        <Link to={`/workers/${worker.workerId}`} state={navigationState(location, originLabel)} key={worker.workerId}>
           <span>{worker.workerName}</span>
           <StatusBadge status={worker.stale ? "SUSPECT" : worker.status} />
           <span>
@@ -661,8 +677,83 @@ function MiniWorkers({ rows }: { rows: Worker[] }) {
   );
 }
 
+type CapacityResource = {
+  key: "cpu" | "memory" | "vram";
+  label: string;
+  total: number;
+  runtimeUsed: number;
+  workerAllocated: number;
+  workerCount: number;
+  unit: "vCPU" | "GiB";
+  icon: ReactNode;
+};
+
+const compactNumber = (value: number) =>
+  Number(value.toFixed(Number.isInteger(value) ? 0 : 1));
+
+function ClusterCapacityCard({
+  resources,
+  stale,
+}: {
+  resources: CapacityResource[];
+  stale: boolean;
+}) {
+  return (
+    <section className="panel cluster-capacity-card">
+      <h2>Cluster Capacity</h2>
+      {stale && (
+        <p className="warning">
+          Live worker availability is stale; configured capacity remains authoritative.
+        </p>
+      )}
+      <div className="cluster-capacity-details">
+        {resources.map((resource) => {
+          const idleWorkerCapacity = Math.max(0, resource.workerAllocated - resource.runtimeUsed);
+          const representedCapacity = Math.max(resource.workerAllocated, resource.runtimeUsed);
+          const remaining = Math.max(0, resource.total - representedCapacity);
+          return (
+            <article key={resource.key} className={`capacity-${resource.key}`}>
+              <div className="capacity-resource-icon">{resource.icon}</div>
+              <div className="capacity-resource-body">
+                <header>
+                  <h3>{resource.label}</h3>
+                  <span>
+                    <strong>{compactNumber(resource.runtimeUsed)} / {compactNumber(resource.total)} {resource.unit}</strong>
+                    <small>{percent(resource.runtimeUsed, resource.total)}% used</small>
+                  </span>
+                </header>
+                <div className="capacity-segmented-bar" aria-hidden="true">
+                  <i
+                    className="runtime"
+                    style={{ width: `${percent(resource.runtimeUsed, resource.total)}%` }}
+                  />
+                  <i
+                    className="workers"
+                    style={{ width: `${percent(idleWorkerCapacity, resource.total)}%` }}
+                  />
+                  <i
+                    className="remaining"
+                    style={{ width: `${percent(remaining, resource.total)}%` }}
+                  />
+                </div>
+                <div className="capacity-segment-legend">
+                  <span className="runtime"><i />{compactNumber(resource.runtimeUsed)} {resource.unit} in use</span>
+                  <span className="workers"><i />{compactNumber(idleWorkerCapacity)} {resource.unit} from {resource.workerCount} {resource.workerCount === 1 ? "worker" : "workers"}</span>
+                  <span className="remaining"><i />{compactNumber(remaining)} {resource.unit} remaining</span>
+                </div>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export function ClusterDetailPage() {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
   const { clusterId: id = "" } = useParams<{ clusterId: string }>();
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") ?? "overview";
@@ -679,6 +770,18 @@ export function ClusterDetailPage() {
     queryKey: ["cluster-jobs", id],
     queryFn: () => topologyApi.clusterJobs(id),
   });
+  const configuration = useQuery({
+    queryKey: qk.clusterConfiguration(id),
+    queryFn: () => topologyApi.clusterConfiguration(id),
+    enabled: tab === "overview" || tab === "configuration",
+  });
+  useEffect(() => {
+    if (tab !== "jobs" || !cluster.data?.region) return;
+    navigate(`/jobs?region=${encodeURIComponent(cluster.data.region)}`, {
+      replace: true,
+      state: navigationState(location, "Cluster"),
+    });
+  }, [cluster.data?.region, location, navigate, tab]);
   const operation = useMutation({
     mutationFn: (action: "drain" | "resume") =>
       action === "drain"
@@ -704,12 +807,57 @@ export function ClusterDetailPage() {
   const healthPercent = workerRows.length
     ? (healthy / workerRows.length) * 100
     : 0;
+  const configuredCapacity = configuration.data?.capacity;
+  const routingByWorker = new Map(
+    configuration.data?.workers.map((worker) => [worker.workerId, worker.routingEnabled]) ?? [],
+  );
+  const enabledWorkerRows = workerRows.filter(
+    (worker) => routingByWorker.get(worker.workerId) ?? worker.status !== "DRAINING",
+  );
+  const resourceCapacity = [
+    {
+      key: "cpu" as const,
+      label: "CPU",
+      total: configuredCapacity?.cpu ?? c.totalCpu ?? 0,
+      allocated: enabledWorkerRows.reduce((sum, worker) => sum + (worker.totalCpu ?? 0), 0),
+      runtime: workerRows.reduce((sum, worker) => sum + used(worker.totalCpu, worker.availableCpu), 0),
+      unit: "vCPU" as const,
+      icon: <Cpu size={30} />,
+    },
+    {
+      key: "memory" as const,
+      label: "Memory",
+      total: (configuredCapacity?.memoryMb ?? c.totalMemoryMb ?? 0) / 1024,
+      allocated: enabledWorkerRows.reduce((sum, worker) => sum + (worker.totalMemoryMb ?? 0), 0) / 1024,
+      runtime: workerRows.reduce((sum, worker) => sum + used(worker.totalMemoryMb, worker.availableMemoryMb), 0) / 1024,
+      unit: "GiB" as const,
+      icon: <MemoryStick size={30} />,
+    },
+    {
+      key: "vram" as const,
+      label: "VRAM",
+      total: (configuredCapacity?.vramMb ?? c.totalVramMb ?? 0) / 1024,
+      allocated: enabledWorkerRows.reduce((sum, worker) => sum + (worker.totalVramMb ?? 0), 0) / 1024,
+      runtime: workerRows.reduce((sum, worker) => sum + used(worker.totalVramMb, worker.availableVramMb), 0) / 1024,
+      unit: "GiB" as const,
+      icon: <CircuitBoard size={30} />,
+    },
+  ].map((resource) => {
+    const workerAllocated = Math.min(resource.total, resource.allocated);
+    return {
+      key: resource.key,
+      label: resource.label,
+      total: resource.total,
+      runtimeUsed: Math.min(resource.total, resource.runtime),
+      workerAllocated,
+      workerCount: enabledWorkerRows.length,
+      unit: resource.unit,
+      icon: resource.icon,
+    } satisfies CapacityResource;
+  });
   return (
     <main className="page cluster-detail-page">
-      <Link className="back-link" to="/clusters">
-        <ArrowLeft size={16} />
-        Back to Clusters
-      </Link>
+      <ContextualBackLink fallbackTo="/clusters" fallbackLabel="Clusters" />
       <header className="page-title detail-title">
         <div>
           <span className="title-status">
@@ -773,7 +921,9 @@ export function ClusterDetailPage() {
         {[
           ["overview", "Overview"],
           ["workers", "Workers"],
-          ["jobs", "Recent Jobs"],
+          ["queue", "Queue"],
+          ["metrics", "Metrics"],
+          ["configuration", "Configuration"],
         ].map(([key, label]) => (
           <button
             key={key}
@@ -786,60 +936,7 @@ export function ClusterDetailPage() {
       </nav>
       {tab === "overview" && (
         <div className="cluster-overview-grid">
-          <section className="panel capacity-overview">
-            <h2>Capacity</h2>
-            {c.capacityStale && (
-              <p className="warning">
-                Scheduling capacity is stale; values may no longer be feasible.
-              </p>
-            )}
-            <div className="capacity-row">
-              <Cpu size={24} />
-              <div>
-                <span>
-                  CPU{" "}
-                  <b>
-                    {percent(used(c.totalCpu, c.availableCpu), c.totalCpu)}%
-                    used
-                  </b>
-                </span>
-                <progress
-                  value={used(c.totalCpu, c.availableCpu)}
-                  max={c.totalCpu || 1}
-                />
-                <small>
-                  {used(c.totalCpu, c.availableCpu)} / {c.totalCpu ?? 0} vCPU
-                </small>
-              </div>
-            </div>
-            <div className="capacity-row">
-              <MemoryStick size={24} />
-              <div>
-                <span>
-                  Memory{" "}
-                  <b>
-                    {percent(
-                      used(c.totalMemoryMb, c.availableMemoryMb),
-                      c.totalMemoryMb,
-                    )}
-                    % used
-                  </b>
-                </span>
-                <progress
-                  value={used(c.totalMemoryMb, c.availableMemoryMb)}
-                  max={c.totalMemoryMb || 1}
-                />
-                <small>
-                  {memory(used(c.totalMemoryMb, c.availableMemoryMb))} /{" "}
-                  {memory(c.totalMemoryMb)}
-                </small>
-              </div>
-            </div>
-            <footer>
-              Last capacity report{" "}
-              <time>{formatDateTime(c.lastCapacityReportAt, "Never")}</time>
-            </footer>
-          </section>
+          <ClusterCapacityCard resources={resourceCapacity} stale={c.capacityStale} />
           <section className="panel worker-health-card">
             <h2>Worker health</h2>
             <div className="health-layout">
@@ -925,7 +1022,13 @@ export function ClusterDetailPage() {
           <section className="panel overview-list">
             <header>
               <h2>Recent jobs</h2>
-              <button onClick={() => setParams({ tab: "jobs" })}>
+              <button
+                onClick={() =>
+                  navigate(`/jobs?region=${encodeURIComponent(c.region)}`, {
+                    state: navigationState(location, "Cluster"),
+                  })
+                }
+              >
                 View all jobs
                 <ArrowRight size={15} />
               </button>
@@ -933,7 +1036,7 @@ export function ClusterDetailPage() {
             {jobs.isLoading ? (
               <Loading />
             ) : jobs.data?.items.length ? (
-              <MiniJobs rows={jobs.data.items} />
+              <MiniJobs rows={jobs.data.items} originLabel="Cluster" />
             ) : (
               <Empty text="No owner-visible jobs were placed here." />
             )}
@@ -949,7 +1052,7 @@ export function ClusterDetailPage() {
             {workers.isLoading ? (
               <Loading />
             ) : workerRows.length ? (
-              <MiniWorkers rows={workerRows} />
+              <MiniWorkers rows={workerRows} originLabel="Cluster" />
             ) : (
               <Empty text="No workers registered in this cluster." />
             )}
@@ -963,24 +1066,21 @@ export function ClusterDetailPage() {
           <WorkerTable
             rows={workerRows}
             clusterNames={{ [c.clusterId]: c.name }}
+            originLabel="Cluster"
           />
         ) : (
           <Empty text="No workers registered in this cluster." />
         ))}
-      {tab === "jobs" &&
-        (jobs.isLoading ? (
-          <Loading />
-        ) : jobs.data?.items.length ? (
-          <MiniJobs rows={jobs.data.items} />
-        ) : (
-          <Empty text="No owner-visible jobs were placed here." />
-        ))}
+      {tab === "queue" && <ClusterQueueTab cluster={c} />}
+      {tab === "metrics" && <ClusterMetricsTab cluster={c} />}
+      {tab === "configuration" && <ClusterConfigurationTab cluster={c} />}
     </main>
   );
 }
 
-export function WorkerDetailPage() {
+function LegacyWorkerDetailPage() {
   const queryClient = useQueryClient();
+  const location = useLocation();
   const { workerId: id = "" } = useParams<{ workerId: string }>();
   const query = useQuery({
     queryKey: qk.worker(id),
@@ -1001,10 +1101,7 @@ export function WorkerDetailPage() {
   const w = query.data!;
   return (
     <main className="page worker-detail-page">
-      <Link className="back-link" to="/workers">
-        <ArrowLeft size={16} />
-        Back to Workers
-      </Link>
+      <ContextualBackLink fallbackTo="/workers" fallbackLabel="Workers" />
       <header className="page-title detail-title">
         <div>
           <span className="title-status">
@@ -1069,6 +1166,7 @@ export function WorkerDetailPage() {
               <Link
                 className="metadata-button compact"
                 to={`/clusters/${w.clusterId}`}
+                state={navigationState(location, "Worker")}
               >
                 {workerCluster.data?.name ?? "View cluster"}
               </Link>
@@ -1104,3 +1202,5 @@ export function WorkerDetailPage() {
     </main>
   );
 }
+
+export { WorkerDetailPage } from "../features/workers/WorkerDetailPage";

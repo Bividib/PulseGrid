@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { Box, CalendarDays, Ellipsis, Plus, Search } from "lucide-react";
 import { jobsApi } from "../api/jobs";
 import { topologyApi } from "../api/topology";
@@ -14,6 +14,10 @@ import { RegionLabel, regionFlag } from "../components/ui/RegionLabel";
 import { formatDateTime, formatTime } from "../lib/format";
 import { qk } from "../lib/queryKeys";
 import { Empty, ErrorState, Loading } from "./States";
+import {
+  ContextualBackLink,
+  navigationState,
+} from "../components/navigation/ContextualBackLink";
 
 const terminal = [
   "SUCCEEDED",
@@ -62,11 +66,14 @@ function JobActions({
   job,
   cancelling,
   onCancel,
+  originLabel,
 }: {
   job: Job;
   cancelling: boolean;
   onCancel: () => void;
+  originLabel: string;
 }) {
+  const location = useLocation();
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ left: 0, top: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -145,6 +152,7 @@ function JobActions({
             <Link
               role="menuitem"
               to={`/jobs/${job.id}`}
+              state={navigationState(location, originLabel)}
               onClick={() => setOpen(false)}
             >
               View
@@ -176,6 +184,7 @@ function JobActions({
 }
 
 export function JobsPage({ history = false }: { history?: boolean }) {
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const queryClient = useQueryClient();
   const [searchText, setSearchText] = useState(params.get("q") ?? "");
@@ -294,7 +303,12 @@ export function JobsPage({ history = false }: { history?: boolean }) {
             <Box size={18} />
           </i>
           <span>
-            <Link to={`/jobs/${job.id}`}>{job.name}</Link>
+            <Link
+              to={`/jobs/${job.id}`}
+              state={navigationState(location, history ? "History" : "Jobs")}
+            >
+              {job.name}
+            </Link>
             <code>job_{job.id.slice(0, 8)}</code>
           </span>
         </span>
@@ -336,6 +350,7 @@ export function JobsPage({ history = false }: { history?: boolean }) {
         <JobActions
           job={job}
           cancelling={cancel.isPending}
+          originLabel={history ? "History" : "Jobs"}
           onCancel={() => {
             if (confirm(`Cancel ${job.name}?`)) cancel.mutate(job.id);
           }}
@@ -346,6 +361,11 @@ export function JobsPage({ history = false }: { history?: boolean }) {
 
   return (
     <main className="page jobs-page">
+      <ContextualBackLink
+        fallbackTo="/jobs"
+        fallbackLabel="Jobs"
+        contextualOnly
+      />
       <header className="page-title">
         <div>
           <h1>{history ? "History" : "Jobs"}</h1>

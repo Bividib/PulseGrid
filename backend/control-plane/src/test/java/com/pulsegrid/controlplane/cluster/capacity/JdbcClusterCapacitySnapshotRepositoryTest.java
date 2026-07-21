@@ -34,7 +34,7 @@ class JdbcClusterCapacitySnapshotRepositoryTest {
     @Test
     void persistWritesSchedulerCapacityShape() throws Exception {
         repository.persist(
-                new ClusterCapacitySnapshot(CLUSTER_ID, "eu", 3, 3584, null, 2, 1, 2),
+                new ClusterCapacitySnapshot(CLUSTER_ID, "eu", 4, 4096, null, 3, 3584, null, 2, 1, 2),
                 NOW
         );
 
@@ -46,6 +46,8 @@ class JdbcClusterCapacitySnapshotRepositoryTest {
         assertThat(values.getValue("reportedAt")).isEqualTo(Timestamp.from(NOW));
 
         PGobject payload = (PGobject) values.getValue("snapshot");
+        assertThat(payload.getValue()).contains("\"worker_total_cpu\":4");
+        assertThat(payload.getValue()).contains("\"worker_total_memory_mb\":4096");
         assertThat(payload.getValue()).contains("\"available_cpu\":3");
         assertThat(payload.getValue()).contains("\"available_memory_mb\":3584");
         assertThat(payload.getValue()).contains("\"available_vram_mb\":null");
