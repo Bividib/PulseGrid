@@ -5,6 +5,8 @@ import com.pulsegrid.common.messaging.MessageTypes;
 import com.pulsegrid.common.messaging.TopicNames;
 import com.pulsegrid.common.messaging.commands.RestartWorkerCommand;
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistry;
+import com.pulsegrid.controlplane.cluster.configuration.LocalTopology;
+import com.pulsegrid.controlplane.cluster.configuration.LocalTopologyStore;
 import com.pulsegrid.controlplane.persistence.JsonbMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -19,6 +21,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.NoSuchElementException;
 import java.util.UUID;
+import java.util.List;
 
 @Service
 public class WorkerRestartOperationService {
@@ -26,28 +29,31 @@ public class WorkerRestartOperationService {
     private final JsonbMapper json;
     private final Clock clock;
     private final WorkerRegistry workerRegistry;
+    private final LocalTopologyStore topology;
 
     public WorkerRestartOperationService(
             NamedParameterJdbcTemplate jdbc,
             JsonbMapper json,
             Clock clock,
-            WorkerRegistry workerRegistry
+            WorkerRegistry workerRegistry,
+            LocalTopologyStore topology
     ) {
         this.jdbc = jdbc;
         this.json = json;
         this.clock = clock;
         this.workerRegistry = workerRegistry;
+        this.topology = topology;
     }
 
     @Transactional
     public OperatorOperation restart(UUID requester, UUID workerId) {
         WorkerTarget worker = jdbc.query("""
-                SELECT w.name,c.region,w.worker_session_id
+                SELECT w.name,c.region,w.worker_session_id,w.status
                 FROM workers w JOIN clusters c ON c.id=w.cluster_id
                 WHERE w.id=:id
                 FOR UPDATE OF w
                 """, new MapSqlParameterSource("id", workerId), (rs, row) -> new WorkerTarget(
-                rs.getString(1), rs.getString(2), rs.getObject(3, UUID.class))).stream().findFirst()
+                rs.getString(1), rs.getString(2), rs.getObject(3, UUID.class), rs.getString(4))).stream().findFirst()
                 .orElseThrow(() -> new NoSuchElementException("Worker was not found."));
         Integer active = jdbc.queryForObject("""
                 SELECT count(*) FROM job_attempts
@@ -58,6 +64,11 @@ public class WorkerRestartOperationService {
         if (active != null && active > 0) {
             insert(operationId, workerId, requester, worker.sessionId(), "FAILED",
                     "Worker restart was rejected because an attempt is active.", now, true);
+            return get(operationId);
+        }
+        if (!List.of("READY", "DRAINED").contains(worker.status())) {
+            insert(operationId, workerId, requester, worker.sessionId(), "FAILED",
+                    "Worker restart is available only when the worker is ready or drained.", now, true);
             return get(operationId);
         }
 
@@ -76,8 +87,11 @@ public class WorkerRestartOperationService {
                 .addValue("type", MessageTypes.RESTART_WORKER)
                 .addValue("topic", TopicNames.workerRestart(worker.region(), worker.name()))
                 .addValue("payload", json.toJsonb(envelope)).addValue("now", Timestamp.from(now)));
-        jdbc.update("UPDATE workers SET status='DRAINING',last_status_change_at=:now,updated_at=:now WHERE id=:id",
+        jdbc.update("UPDATE workers SET status='RESTART_QUEUED',routing_enabled=TRUE,last_status_change_at=:now,updated_at=:now WHERE id=:id",
                 new MapSqlParameterSource().addValue("now", Timestamp.from(now)).addValue("id", workerId));
+        topology.updateWorker(workerId, value -> new LocalTopology.WorkerDefinition(
+                value.id(), value.clusterId(), value.name(), value.cpu(), value.memoryMb(), value.vramMb(),
+                value.notes(), true, value.active()));
         return get(operationId);
     }
 
@@ -105,10 +119,31 @@ public class WorkerRestartOperationService {
                   safe_result='Worker restarted and returned with a new session and fresh healthy heartbeat.'
                 FROM workers worker
                 WHERE operation.operation_type='WORKER_RESTART' AND operation.state='RUNNING'
-                  AND worker.id=operation.target_id AND worker.status='HEALTHY'
+                  AND worker.id=operation.target_id AND worker.status='READY'
                   AND worker.last_seen_at>operation.requested_at
                   AND worker.worker_session_id IS DISTINCT FROM operation.baseline_worker_session_id
                 """, new MapSqlParameterSource("now", Timestamp.from(now)));
+
+        List<RestartTimeout> timedOut = jdbc.query("""
+                SELECT id,target_id,baseline_worker_session_id
+                FROM administrative_operations
+                WHERE operation_type='WORKER_RESTART' AND state='RUNNING'
+                  AND requested_at < :timeoutAt
+                FOR UPDATE
+                """, new MapSqlParameterSource("timeoutAt", Timestamp.from(now.minusSeconds(90))),
+                (rs, row) -> new RestartTimeout(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getObject(3, UUID.class)));
+        for (RestartTimeout timeout : timedOut) {
+            workerRegistry.releaseRestartFence(timeout.workerId(), timeout.baselineSessionId());
+            workerRegistry.markUnknown(timeout.workerId());
+            jdbc.update("UPDATE workers SET status='UNKNOWN',last_status_change_at=:now,updated_at=:now WHERE id=:id",
+                    new MapSqlParameterSource("id", timeout.workerId()).addValue("now", Timestamp.from(now)));
+            jdbc.update("""
+                    UPDATE administrative_operations SET state='FAILED',finished_at=:now,updated_at=:now,
+                      safe_result='Worker restart timed out before a replacement session became ready.'
+                    WHERE id=:id
+                    """, new MapSqlParameterSource("id", timeout.operationId()).addValue("now", Timestamp.from(now)));
+        }
     }
 
     public OperatorOperation get(UUID id) {
@@ -135,5 +170,6 @@ public class WorkerRestartOperationService {
                 .addValue("baselineSessionId", baselineSessionId));
     }
 
-    private record WorkerTarget(String name, String region, UUID sessionId) {}
+    private record WorkerTarget(String name, String region, UUID sessionId, String status) {}
+    private record RestartTimeout(UUID operationId, UUID workerId, UUID baselineSessionId) {}
 }

@@ -15,7 +15,7 @@ WITH worker_capacity AS (
     LEFT JOIN resource_allocations ra
         ON ra.job_attempt_id = a.id
        AND ra.active = TRUE
-    WHERE w.status = 'HEALTHY'
+    WHERE w.status = 'READY'
       AND w.drain_requested = FALSE
     GROUP BY w.cluster_id, w.id, w.total_cpu, w.total_memory_mb, w.total_vram_mb
 )

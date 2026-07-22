@@ -169,17 +169,25 @@ export type WorkerDetail = {
   startOnBoot: boolean;
   tags: Record<string, string>;
   recentJobs: WorkerJob[];
-  restartCount: number;
   availability24hPercent: number;
   processRunning: boolean;
 };
-export type WorkerActivity = {
+export type ConfigurationActivityItem = {
   activityId: string;
   type: string;
   description: string;
   actor: string;
   createdAt: string;
 };
+export type ConfigurationActivityPage = {
+  items: ConfigurationActivityItem[];
+  page: number;
+  size: number;
+  totalItems: number;
+  totalPages: number;
+  query: string;
+};
+export type WorkerActivity = ConfigurationActivityItem;
 export type WorkerConfiguration = {
   workerId: string;
   workerName: string;

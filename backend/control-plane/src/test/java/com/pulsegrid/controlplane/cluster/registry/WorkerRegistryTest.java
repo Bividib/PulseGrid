@@ -34,7 +34,7 @@ class WorkerRegistryTest {
 
         assertThat(worker.workerId()).isEqualTo(WORKER_ID);
         assertThat(worker.workerName()).isEqualTo("worker-eu-a");
-        assertThat(worker.status()).isEqualTo(WorkerStatus.REGISTERED);
+        assertThat(worker.status()).isEqualTo(WorkerStatus.STARTING);
         assertThat(worker.stale()).isTrue();
         assertThat(worker.receivedAt()).isNull();
     }
@@ -107,8 +107,8 @@ class WorkerRegistryTest {
                 .hasSize(1)
                 .first()
                 .extracting(WorkerSnapshot::status)
-                .isEqualTo(WorkerStatus.SUSPECT);
-        assertThat(registry.get(WORKER_ID).status()).isEqualTo(WorkerStatus.SUSPECT);
+                .isEqualTo(WorkerStatus.UNKNOWN);
+        assertThat(registry.get(WORKER_ID).status()).isEqualTo(WorkerStatus.UNKNOWN);
         assertThat(repeatedTransitions).isEmpty();
     }
 
@@ -126,8 +126,8 @@ class WorkerRegistryTest {
         drainingRegistry.recordHeartbeat(heartbeat(1, NOW, 2));
         clock.advance(Duration.ofSeconds(11));
 
-        assertThat(drainingRegistry.markStaleWorkers()).isEmpty();
-        assertThat(drainingRegistry.get(WORKER_ID).status()).isEqualTo(WorkerStatus.DRAINING);
+        assertThat(drainingRegistry.markStaleWorkers()).hasSize(1);
+        assertThat(drainingRegistry.get(WORKER_ID).status()).isEqualTo(WorkerStatus.UNKNOWN);
     }
 
     @Test
@@ -160,9 +160,9 @@ class WorkerRegistryTest {
                 heartbeat(replacementSession, 1, NOW.plusSeconds(2), 2)
         );
 
-        assertThat(oldSession.snapshot().status()).isEqualTo(WorkerStatus.DRAINING);
+        assertThat(oldSession.snapshot().status()).isEqualTo(WorkerStatus.RESTARTING);
         assertThat(replacement.accepted()).isTrue();
-        assertThat(replacement.snapshot().status()).isEqualTo(WorkerStatus.HEALTHY);
+        assertThat(replacement.snapshot().status()).isEqualTo(WorkerStatus.READY);
         assertThat(replacement.snapshot().workerSessionId()).isEqualTo(replacementSession);
     }
 
@@ -173,7 +173,44 @@ class WorkerRegistryTest {
 
         registry.releaseRestartFence(WORKER_ID, SESSION_ID);
 
-        assertThat(registry.get(WORKER_ID).status()).isEqualTo(WorkerStatus.HEALTHY);
+        assertThat(registry.get(WORKER_ID).status()).isEqualTo(WorkerStatus.READY);
+    }
+
+    @Test
+    void drainFinishesAfterTheLastActiveAttemptAndEnableReturnsToReady() {
+        registry.recordHeartbeat(heartbeat(1, NOW, 2));
+
+        assertThat(registry.setRoutingEnabled(WORKER_ID, false).status()).isEqualTo(WorkerStatus.DRAINING);
+        assertThat(registry.recordHeartbeat(heartbeat(2, NOW.plusSeconds(1), 2)).snapshot().status())
+                .isEqualTo(WorkerStatus.DRAINED);
+
+        assertThat(registry.setRoutingEnabled(WORKER_ID, true).status()).isEqualTo(WorkerStatus.STARTING);
+        assertThat(registry.recordHeartbeat(heartbeat(3, NOW.plusSeconds(2), 2)).snapshot().status())
+                .isEqualTo(WorkerStatus.READY);
+    }
+
+    @Test
+    void intentionalKillCannotBeOverwrittenByALateHeartbeat() {
+        registry.recordHeartbeat(heartbeat(1, NOW, 2));
+        registry.markKilling(WORKER_ID);
+        registry.markKilled(WORKER_ID);
+
+        assertThat(registry.recordHeartbeat(heartbeat(2, NOW.plusSeconds(1), 2)).snapshot().status())
+                .isEqualTo(WorkerStatus.KILLED);
+    }
+
+    @Test
+    void startingWorkerAcceptsANewSessionEvenWhileTheOldHeartbeatIsFresh() {
+        registry.recordHeartbeat(heartbeat(4, NOW, 2));
+        registry.markKilled(WORKER_ID);
+        registry.markStarting(WORKER_ID);
+        UUID newSession = UUID.fromString("30000000-0000-0000-0000-000000000003");
+
+        WorkerRegistryUpdate started = registry.recordHeartbeat(heartbeat(newSession, 1, NOW.plusSeconds(1), 2));
+
+        assertThat(started.accepted()).isTrue();
+        assertThat(started.snapshot().status()).isEqualTo(WorkerStatus.READY);
+        assertThat(started.snapshot().workerSessionId()).isEqualTo(newSession);
     }
 
     @Test
@@ -202,7 +239,7 @@ class WorkerRegistryTest {
     }
 
     private WorkerRegistry registry(Clock clock) {
-        return registry(clock, WorkerStatus.REGISTERED);
+        return registry(clock, WorkerStatus.STARTING);
     }
 
     private WorkerRegistry registry(Clock clock, WorkerStatus status) {

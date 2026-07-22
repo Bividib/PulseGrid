@@ -4,6 +4,7 @@ import jakarta.jms.ConnectionFactory;
 import jakarta.jms.DeliveryMode;
 import org.junit.jupiter.api.Test;
 import org.springframework.jms.connection.CachingConnectionFactory;
+import org.springframework.jms.listener.DefaultMessageListenerContainer;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -44,12 +45,17 @@ class JmsMessagingConfigTest {
 
     @Test
     void listenerFactoryUsesATransactionManagerAndSafeErrorHandler() {
-        ConnectionFactory connectionFactory = mock(ConnectionFactory.class);
-        var transactionManager = config.jmsTransactionManager(connectionFactory);
-        var factory = config.jmsListenerContainerFactory(connectionFactory, transactionManager);
+        ConnectionFactory nativeConnectionFactory = mock(ConnectionFactory.class);
+        CachingConnectionFactory cached = config.jmsPublisherConnectionFactory(nativeConnectionFactory);
+        var transactionManager = config.jmsTransactionManager(cached);
+        var factory = config.jmsListenerContainerFactory(cached, transactionManager);
 
         assertThat(ReflectionTestUtils.getField(factory, "errorHandler"))
                 .isInstanceOf(com.pulsegrid.common.messaging.SafeJmsListenerErrorHandler.class);
         assertThat(ReflectionTestUtils.getField(factory, "transactionManager")).isSameAs(transactionManager);
+        assertThat(transactionManager.getConnectionFactory()).isSameAs(cached);
+        assertThat(ReflectionTestUtils.getField(factory, "connectionFactory")).isSameAs(cached);
+        assertThat(ReflectionTestUtils.getField(factory, "cacheLevel"))
+                .isEqualTo(DefaultMessageListenerContainer.CACHE_CONSUMER);
     }
 }

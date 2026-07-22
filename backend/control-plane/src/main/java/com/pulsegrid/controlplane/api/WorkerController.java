@@ -5,6 +5,7 @@ import com.pulsegrid.controlplane.cluster.registry.WorkerView;
 import com.pulsegrid.controlplane.cluster.configuration.LocalWorkerProcessService;
 import com.pulsegrid.controlplane.auth.PulseGridPrincipal;
 import com.pulsegrid.controlplane.worker.WorkerDetailService;
+import com.pulsegrid.controlplane.cluster.configuration.ConfigurationActivityService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -23,10 +24,13 @@ import java.util.Collection;
 public class WorkerController {
     private final WorkerRegistry workerRegistry;
     private final WorkerDetailService details;
+    private final ConfigurationActivityService configurationActivity;
 
-    public WorkerController(WorkerRegistry workerRegistry, WorkerDetailService details) {
+    public WorkerController(WorkerRegistry workerRegistry, WorkerDetailService details,
+                            ConfigurationActivityService configurationActivity) {
         this.workerRegistry = workerRegistry;
         this.details = details;
+        this.configurationActivity = configurationActivity;
     }
 
     @GetMapping
@@ -46,6 +50,16 @@ public class WorkerController {
     @GetMapping("/{workerId}/configuration")
     public WorkerDetailService.Configuration configuration(@PathVariable UUID workerId) {
         return details.configuration(workerId);
+    }
+
+    @GetMapping("/{workerId}/configuration/activity")
+    public ConfigurationActivityService.ActivityPage configurationActivity(
+            @PathVariable UUID workerId,
+            @RequestParam(required=false) String q,
+            @RequestParam(defaultValue="0") int page,
+            @RequestParam(defaultValue="10") int size) {
+        workerRegistry.view(workerId);
+        return configurationActivity.forWorker(workerId, q, page, size);
     }
 
     @PatchMapping("/{workerId}/configuration")

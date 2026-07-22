@@ -9,7 +9,6 @@ import {
   Clock3,
   Mail,
   Play,
-  Plus,
   RotateCcw,
   Route,
   TimerOff,
@@ -203,12 +202,6 @@ export function JobDetailPage() {
               <b>Cluster:</b>
               {value.clusterName ?? "Not placed"}
             </span>
-            <span>
-              <b>Worker:</b>
-              <span className="metadata-button">
-                {value.workerName ?? "Not assigned"}
-              </span>
-            </span>
           </div>
           <p>
             <code>{value.id}</code> · Priority {value.priority} · Created{" "}
@@ -291,7 +284,6 @@ export function JobDetailPage() {
       {tab === "overview" && (
         <Overview
           value={value}
-          attempts={ordered}
           events={events.data ?? []}
           logPreviewAvailable={previewStreams.length > 0}
           logPreviewLoading={logPreview.isLoading}
@@ -305,6 +297,7 @@ export function JobDetailPage() {
               stream: logPreview.data?.stream ?? previewStreams[0] ?? "stdout",
             })
           }
+          openConfiguration={() => openTab("configuration")}
         />
       )}
       {tab === "configuration" && (
@@ -483,7 +476,6 @@ export function JobDetailPage() {
 
 function Overview({
   value,
-  attempts,
   events,
   logPreviewAvailable,
   logPreviewLoading,
@@ -491,9 +483,9 @@ function Overview({
   logLines,
   logStream,
   openLogs,
+  openConfiguration,
 }: {
   value: JobDetail;
-  attempts: Attempt[];
   events: JobEvent[];
   logPreviewAvailable: boolean;
   logPreviewLoading: boolean;
@@ -501,34 +493,38 @@ function Overview({
   logLines: string[];
   logStream: "stdout" | "stderr";
   openLogs: () => void;
+  openConfiguration: () => void;
 }) {
+  const location = useLocation();
   return (
     <div className="detail-grid job-overview-grid">
-      <section className="panel lifecycle-panel">
-        <h2>Lifecycle</h2>
-        <ol className="timeline">
-          {[
-            ["Created", value.createdAt],
-            ["Queued", value.queuedAt],
-            ["Routed", value.routedAt],
-            ["Started", value.startedAt],
-            [value.status, value.finishedAt],
-          ].map(([label, time]) => (
-            <li key={String(label)} className={time ? "complete" : "pending"}>
-              <span />
-              <div>
-                <b>{label}</b>
-                <time>{stamp(time)}</time>
-              </div>
-            </li>
-          ))}
-        </ol>
-        {events.some((event) => event.eventType === "job.retrying") && (
-          <p className="warning">
-            This job entered retry backoff before its current terminal state.
-          </p>
-        )}
-      </section>
+      <div className="job-overview-primary">
+        <section className="panel lifecycle-panel">
+          <h2>Lifecycle</h2>
+          <ol className="timeline">
+            {[
+              ["Created", value.createdAt],
+              ["Queued", value.queuedAt],
+              ["Routed", value.routedAt],
+              ["Started", value.startedAt],
+              [value.status, value.finishedAt],
+            ].map(([label, time]) => (
+              <li key={String(label)} className={time ? "complete" : "pending"}>
+                <span />
+                <div>
+                  <b>{label}</b>
+                  <time>{stamp(time)}</time>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {events.some((event) => event.eventType === "job.retrying") && (
+            <p className="warning">
+              This job entered retry backoff before its current terminal state.
+            </p>
+          )}
+        </section>
+      </div>
       <section className="panel job-summary-panel">
         <h2>Summary</h2>
         <dl className="job-summary-grid">
@@ -536,12 +532,6 @@ function Overview({
             <dt>Image</dt>
             <dd>
               <code>{value.image}</code>
-            </dd>
-          </div>
-          <div>
-            <dt>Command</dt>
-            <dd>
-              <code>{value.command}</code>
             </dd>
           </div>
           <div>
@@ -565,36 +555,30 @@ function Overview({
             <dt>Duration</dt>
             <dd>{formatElapsed(value.startedAt, value.finishedAt)}</dd>
           </div>
-          <div>
+          <div className={value.workerId ? "is-interactive" : undefined}>
             <dt>Worker</dt>
-            <dd>{value.workerName ?? "Not assigned"}</dd>
+            <dd>
+              {value.workerId && value.workerName ? (
+                <Link
+                  className="summary-value-link"
+                  to={`/workers/${value.workerId}`}
+                  state={navigationState(location, "Job")}
+                >
+                  {value.workerName} <ChevronRight size={14} />
+                </Link>
+              ) : "Not assigned"}
+            </dd>
           </div>
-          <div>
-            <dt>Tags</dt>
-            <dd className="summary-tags">
-              {Object.entries(value.tags).map(([key, item]) => (
-                <span className="tag-chip" key={key}>
-                  {key}={item}
-                </span>
-              ))}
-              <Link
-                className="summary-add-tag"
-                to={`/create?clone=${value.id}`}
-                title="Clone this job and add tags"
-              >
-                <Plus size={14} /> Add
-              </Link>
+          <div className="summary-command is-interactive">
+            <dt>Command</dt>
+            <dd className="summary-command-value">
+              <code title={value.command}>{value.command}</code>
+              <button type="button" onClick={openConfiguration} aria-label="View full command in Configuration">
+                View <ChevronRight size={14} />
+              </button>
             </dd>
           </div>
         </dl>
-      </section>
-      <section className="panel">
-        <h2>Recent attempts</h2>
-        {attempts.length ? (
-          <AttemptTable attempts={attempts.slice(-3)} />
-        ) : (
-          <Empty text="No attempts yet." />
-        )}
       </section>
       {logPreviewAvailable && (
         <section className="panel log-preview-panel">

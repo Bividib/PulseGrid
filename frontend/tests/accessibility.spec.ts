@@ -18,7 +18,7 @@ const job = {
   submissionId: "50000000-0000-0000-0000-000000000001",
   name: "Accessible research run",
   image: "alpine:3.20",
-  command: "echo complete",
+  command: "python -u -c \"import math,time; print(sum(math.sin(i) ** 2 + math.cos(i) ** 2 for i in range(200000))); time.sleep(60)\"",
   status: "SUCCEEDED",
   priority: 1,
   preferredRegion: "eu",
@@ -294,6 +294,20 @@ async function mockProtectedApi(page: Page) {
             createdAt: "2026-07-13T12:00:00Z",
           }],
         },
+        [`/api/clusters/${ids.cluster}/configuration/activity`]: {
+          items: [{
+            activityId: "70000000-0000-0000-0000-000000000001",
+            type: "WORKER_ADDED",
+            description: "Worker worker-eu-a added",
+            actor: user.displayName,
+            createdAt: "2026-07-13T12:00:00Z",
+          }],
+          page: 0,
+          size: 10,
+          totalItems: 1,
+          totalPages: 1,
+          query: "",
+        },
         "/api/workers": [worker],
         [`/api/workers/${ids.worker}`]: worker,
         "/api/settings": {
@@ -438,6 +452,72 @@ test("every major protected route has no serious accessibility violations", asyn
   }
 });
 
+test("dark appearance has no light-only surfaces across protected routes", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.addInitScript(() =>
+    localStorage.setItem("pulsegrid-theme", "dark"),
+  );
+  await mockProtectedApi(page);
+  const routes = [
+    "/jobs",
+    `/jobs/${ids.job}`,
+    `/jobs/${ids.job}?tab=attempts`,
+    `/jobs/${ids.job}?tab=events`,
+    "/create",
+    "/clusters",
+    `/clusters/${ids.cluster}`,
+    `/clusters/${ids.cluster}?tab=workers`,
+    `/clusters/${ids.cluster}?tab=queue`,
+    `/clusters/${ids.cluster}?tab=metrics`,
+    `/clusters/${ids.cluster}?tab=configuration`,
+    "/workers",
+    `/workers/${ids.worker}`,
+    `/workers/${ids.worker}?tab=metrics`,
+    `/workers/${ids.worker}?tab=configuration`,
+    `/workers/${ids.worker}?tab=debug`,
+    "/history",
+    "/settings",
+  ];
+
+  for (const route of routes) {
+    await page.goto(`/#${route}`);
+    await expect(page.locator("main")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    const lightSurfaces = await page.locator("body").evaluate((body) =>
+      [...body.querySelectorAll<HTMLElement>("*")]
+        .filter((element) => {
+          const rect = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          if (
+            rect.width < 24 ||
+            rect.height < 20 ||
+            style.display === "none" ||
+            style.visibility === "hidden"
+          ) {
+            return false;
+          }
+          const color = style.backgroundColor.match(
+            /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/,
+          );
+          if (!color || (color[4] !== undefined && Number(color[4]) === 0)) {
+            return false;
+          }
+          return color.slice(1, 4).every((channel) => Number(channel) >= 240);
+        })
+        .map((element) => ({
+          tag: element.tagName.toLowerCase(),
+          className: element.className,
+          text: element.textContent?.trim().replace(/\s+/g, " ").slice(0, 80),
+          background: getComputedStyle(element).backgroundColor,
+        })),
+    );
+    expect(lightSurfaces, `${route} contains light-only surfaces`).toEqual([]);
+    await expectNoSeriousAxeViolations(page);
+  }
+});
+
 test("reference and supporting routes have stable visual baselines", async ({
   page,
 }, testInfo) => {
@@ -570,6 +650,26 @@ test("job overview previews the first 50 stderr lines when stdout is empty", asy
   expect((await preview.innerText()).split("\n")).toHaveLength(50);
   await page.getByRole("button", { name: "View full logs" }).click();
   await expect(page).toHaveURL(/tab=logs.*stream=stderr/);
+});
+
+test("job overview keeps commands bounded and exposes contextual navigation", async ({ page }) => {
+  await mockProtectedApi(page);
+  await page.goto(`/#/jobs/${ids.job}`);
+
+  await expect(page.locator(".job-header-meta").getByText("Worker:", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".job-summary-panel dt").getByText("Tags", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".summary-command-value code")).toHaveCSS("white-space", "nowrap");
+
+  await page.getByRole("button", { name: "View full command in Configuration" }).click();
+  await expect(page).toHaveURL(new RegExp(`jobs/${ids.job}\\?tab=configuration$`));
+
+  await page.goto(`/#/jobs/${ids.job}`);
+  await page.getByRole("button", { name: "View all attempts" }).click();
+  await expect(page).toHaveURL(new RegExp(`jobs/${ids.job}\\?tab=attempts$`));
+
+  await page.goto(`/#/jobs/${ids.job}`);
+  await page.locator(`.job-summary-panel a[href="#/workers/${ids.worker}"]`).click();
+  await expect(page).toHaveURL(new RegExp(`workers/${ids.worker}$`));
 });
 
 test("execution Next opens review without submitting the job", async ({

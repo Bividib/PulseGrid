@@ -127,7 +127,7 @@ public class ClusterConfigurationService {
             jdbc.update("""
                     INSERT INTO workers(id,cluster_id,name,status,total_cpu,total_memory_mb,total_vram_mb,
                                         tags,notes,routing_enabled,created_at,updated_at)
-                    VALUES (:id,:clusterId,:name,'REGISTERED',:cpu,:memory,:vram,
+                    VALUES (:id,:clusterId,:name,'STARTING',:cpu,:memory,:vram,
                             CAST(:tags AS jsonb),:notes,TRUE,:now,:now)
                     """, new MapSqlParameterSource()
                     .addValue("id", workerId).addValue("clusterId", clusterId).addValue("name", name)
@@ -142,7 +142,7 @@ public class ClusterConfigurationService {
                 cleanOptional(request.notes(), 500), true, true);
         topology.addWorker(definition);
         registry.addConfigured(new ConfiguredWorker(
-                workerId, clusterId, name, current.cluster().region(), WorkerStatus.REGISTERED,
+                workerId, clusterId, name, current.cluster().region(), WorkerStatus.STARTING,
                 request.cpu(), request.memoryMb(), request.vramMb(),
                 Map.of("region", current.cluster().region())));
         activity(clusterId, workerId, "WORKER_ADDED", "Worker " + name + " added", requester);
@@ -154,10 +154,27 @@ public class ClusterConfigurationService {
     @Transactional
     public Configuration setRouting(UUID requester, UUID clusterId, UUID workerId, boolean enabled) {
         WorkerIdentity worker = requireWorker(clusterId, workerId);
-        registry.setRoutingEnabled(workerId, enabled);
+        WorkerStatus currentStatus = registry.get(workerId).status();
+        if (enabled && currentStatus == WorkerStatus.READY) {
+            return get(clusterId);
+        }
+        if (!enabled && (currentStatus == WorkerStatus.DRAINING || currentStatus == WorkerStatus.DRAINED)) {
+            return get(clusterId);
+        }
+        if (enabled && !processes.isRunning(workerId, worker.name())) {
+            throw new BadRequestException("Start the worker before enabling routing.");
+        }
+        if (enabled && currentStatus != WorkerStatus.DRAINING && currentStatus != WorkerStatus.DRAINED) {
+            throw new BadRequestException("Routing can be enabled only for a draining or drained worker.");
+        }
+        if (!enabled && currentStatus != WorkerStatus.READY && currentStatus != WorkerStatus.UNHEALTHY
+                && currentStatus != WorkerStatus.STARTING) {
+            throw new BadRequestException("This worker cannot begin draining from its current state.");
+        }
+        var state = registry.setRoutingEnabled(workerId, enabled);
         jdbc.update("UPDATE workers SET routing_enabled=:enabled,status=:status,updated_at=:now WHERE id=:id",
                 new MapSqlParameterSource("id", workerId).addValue("enabled", enabled)
-                        .addValue("status", enabled ? "REGISTERED" : "DRAINING")
+                        .addValue("status", state.status().name())
                         .addValue("now", Timestamp.from(clock.instant())));
         topology.updateWorker(workerId, value -> new LocalTopology.WorkerDefinition(
                 value.id(), value.clusterId(), value.name(), value.cpu(), value.memoryMb(), value.vramMb(),
@@ -174,7 +191,7 @@ public class ClusterConfigurationService {
         processes.stop(workerId, worker.name());
         Instant now = clock.instant();
         jdbc.update("""
-                UPDATE workers SET retired_at=:now,routing_enabled=FALSE,status='DRAINING',updated_at=:now WHERE id=:id
+                UPDATE workers SET retired_at=:now,routing_enabled=FALSE,status='KILLED',updated_at=:now WHERE id=:id
                 """, new MapSqlParameterSource("id", workerId).addValue("now", Timestamp.from(now)));
         topology.updateWorker(workerId, value -> new LocalTopology.WorkerDefinition(
                 value.id(), value.clusterId(), value.name(), value.cpu(), value.memoryMb(), value.vramMb(),

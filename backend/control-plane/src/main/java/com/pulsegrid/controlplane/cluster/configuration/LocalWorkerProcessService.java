@@ -35,6 +35,10 @@ public class LocalWorkerProcessService {
         }
         Process existing = launched.get(worker.id());
         if (existing != null && existing.isAlive()) return;
+        launch(worker, region);
+    }
+
+    private void launch(LocalTopology.WorkerDefinition worker, String region) {
         try {
             Files.createDirectories(runtimeDirectory.resolve("pids"));
             Files.createDirectories(runtimeDirectory.resolve("logs"));
@@ -58,8 +62,23 @@ public class LocalWorkerProcessService {
             Process process = builder.start();
             launched.put(worker.id(), process);
             Files.writeString(runtimeDirectory.resolve("pids").resolve(worker.name() + ".pid"), String.valueOf(process.pid()));
+            process.onExit().thenAccept(exited -> handleExit(worker, region, exited));
         } catch (IOException exception) {
             throw new IllegalStateException("Could not start worker " + worker.name() + ".", exception);
+        }
+    }
+
+    private synchronized void handleExit(LocalTopology.WorkerDefinition worker, String region, Process exited) {
+        if (launched.get(worker.id()) != exited) return;
+        if (exited.exitValue() == 42) {
+            launch(worker, region);
+            return;
+        }
+        launched.remove(worker.id(), exited);
+        try {
+            Files.deleteIfExists(runtimeDirectory.resolve("pids").resolve(worker.name() + ".pid"));
+        } catch (IOException ignored) {
+            // Process liveness is authoritative; a stale pid file is ignored by isRunning.
         }
     }
 

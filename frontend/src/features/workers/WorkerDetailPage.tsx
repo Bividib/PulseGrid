@@ -12,6 +12,7 @@ import type {
 import { administrationApi } from "../../api/administration";
 import { topologyApi } from "../../api/topology";
 import { ContextualBackLink, navigationState } from "../../components/navigation/ContextualBackLink";
+import { ConfigurationActivityTable } from "../../components/topology/ConfigurationActivityTable";
 import { RegionLabel } from "../../components/ui/RegionLabel";
 import { StatusBadge } from "../../components/ui/StatusBadge";
 import { formatDateTime } from "../../lib/format";
@@ -21,6 +22,7 @@ import { ErrorState, Loading } from "../../pages/States";
 type WorkerTab = "overview" | "metrics" | "configuration" | "debug";
 type Confirmation = "drain" | "kill" | "restart" | null;
 const terminal = new Set(["SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT", "DEAD_LETTER", "LOST"]);
+const transitional = new Set(["STARTING", "DRAINING", "RESTART_QUEUED", "RESTARTING", "KILLING"]);
 
 const age = (value?: string | null) => {
   if (!value) return "Never";
@@ -42,13 +44,12 @@ function fallbackDetail(worker: Worker): WorkerDetail {
     clusterName: "Worker cluster",
     displayLabel: "",
     notes: "",
-    routingEnabled: worker.status !== "DRAINING" && worker.status !== "OFFLINE",
+    routingEnabled: worker.status === "READY" || worker.status === "STARTING",
     startOnBoot: true,
     tags: worker.tags ?? {},
     recentJobs: [],
-    restartCount: 0,
     availability24hPercent: worker.stale ? 0 : 100,
-    processRunning: worker.status !== "OFFLINE",
+    processRunning: worker.status !== "OFFLINE" && worker.status !== "KILLED",
   };
 }
 
@@ -62,13 +63,13 @@ export function WorkerDetailPage() {
     queryKey: qk.worker(workerId),
     queryFn: () => topologyApi.worker(workerId),
     retry: false,
-    refetchInterval: 5_000,
+    refetchInterval: query => query.state.data?.status && transitional.has(query.state.data.status) ? 1_000 : 5_000,
   });
   const detailQuery = useQuery({
     queryKey: qk.workerDetail(workerId),
     queryFn: () => topologyApi.workerDetail(workerId),
     retry: false,
-    refetchInterval: 5_000,
+    refetchInterval: query => query.state.data?.worker.status && transitional.has(query.state.data.worker.status) ? 1_000 : 5_000,
   });
   const tab = (["overview", "metrics", "configuration", "debug"].includes(params.get("tab") ?? "")
     ? params.get("tab") : "overview") as WorkerTab;
@@ -92,7 +93,10 @@ export function WorkerDetailPage() {
   const detail = detailQuery.data ?? fallbackDetail(workerQuery.data!);
   const worker = detail.worker;
   const displayName = detail.displayLabel || worker.workerName;
-  const offline = worker.status === "OFFLINE" || !detail.processRunning;
+  const stopped = worker.status === "OFFLINE" || worker.status === "KILLED"
+    || (worker.status === "UNKNOWN" && !detail.processRunning);
+  const changing = transitional.has(worker.status);
+  const canRestart = (worker.status === "READY" || worker.status === "DRAINED") && !worker.busy;
   const actionPending = lifecycle.isPending || restart.isPending;
 
   function selectTab(next: WorkerTab) {
@@ -115,7 +119,7 @@ export function WorkerDetailPage() {
         <div>
           <div className="worker-title-line">
             <h1>{displayName}</h1>
-            <StatusBadge status={worker.stale ? "SUSPECT" : worker.status} />
+            <StatusBadge status={worker.status} />
           </div>
           {detail.displayLabel && <p className="worker-identity-line">Worker identity: <code>{worker.workerName}</code></p>}
           <div className="worker-heading-chips">
@@ -123,29 +127,33 @@ export function WorkerDetailPage() {
             <span><b>Heartbeat:</b>{age(worker.receivedAt)}</span>
           </div>
         </div>
-        <div className="worker-console-controls">
-          <div className="worker-header-actions">
-            {offline ? (
+        <div className="worker-header-actions">
+            {stopped ? (
               <button className="primary" disabled={actionPending} onClick={() => lifecycle.mutate("start")}><Play size={16} /> Start worker</button>
-            ) : detail.routingEnabled ? (
+            ) : worker.status === "READY" ? (
               <button disabled={actionPending} onClick={() => setConfirmation("drain")}><CircleStop size={16} /> Drain worker</button>
-            ) : (
+            ) : worker.status === "DRAINED" || worker.status === "DRAINING" ? (
               <button className="primary" disabled={actionPending} onClick={() => lifecycle.mutate("enable")}><Play size={16} /> Enable routing</button>
+            ) : (
+              <button disabled><Clock3 size={16} /> {friendly(worker.status)}</button>
             )}
-            <button disabled={actionPending || worker.busy} title={worker.busy ? "Drain the worker before restarting it." : undefined} onClick={() => setConfirmation("restart")}><RotateCw size={16} /> Restart worker</button>
-            <button className="danger-outline" disabled={actionPending || offline} onClick={() => setConfirmation("kill")}><CircleStop size={16} /> Kill worker</button>
-          </div>
-          <nav className="worker-tabs" aria-label="Worker detail tabs">
+            <button disabled={actionPending || !canRestart} title={worker.busy ? "Wait for the active job to finish before restarting." : !canRestart ? "Restart is available while ready or drained." : undefined} onClick={() => setConfirmation("restart")}><RotateCw size={16} /> Restart worker</button>
+            <button className="danger-outline" disabled={actionPending || stopped || worker.status === "KILLING"} onClick={() => setConfirmation("kill")}><CircleStop size={16} /> Kill worker</button>
+        </div>
+        <nav className="worker-tabs" aria-label="Worker detail tabs">
             {(["overview", "metrics", "configuration", "debug"] as WorkerTab[]).map(value => (
               <button key={value} aria-current={tab === value ? "page" : undefined} onClick={() => selectTab(value)}>
                 {value[0].toUpperCase() + value.slice(1)}
               </button>
             ))}
-          </nav>
-        </div>
+        </nav>
       </header>
 
-      {(restart.data || lifecycle.isSuccess) && <p className="notice" role="status">{restart.data?.safeResult ?? "Worker state updated."}</p>}
+      {(restart.data || lifecycle.isSuccess || changing) && <p className="notice" role="status">{
+        changing ? `Worker is ${friendly(worker.status).toLowerCase()}. This page updates automatically.`
+          : restart.data && worker.status === "READY" ? "Worker restarted and is ready."
+            : restart.data?.safeResult ?? "Worker state updated."
+      }</p>}
       {(restart.isError || lifecycle.isError) && <p className="error-banner" role="alert">The worker action could not be completed.</p>}
 
       {tab === "overview" && <OverviewTab detail={detail} onEdit={() => selectTab("configuration")} />}
@@ -187,8 +195,8 @@ function OverviewTab({ detail, onEdit }: { detail: WorkerDetail; onEdit: () => v
   ];
   return <div className="worker-overview">
     <div className="worker-summary-cards">
-      <SummaryCard icon={<ShieldCheck />} label="Worker state" value={worker.stale ? "Suspect" : friendly(worker.status)} />
-      <SummaryCard icon={<Check />} label="Current workload" value={!detail.routingEnabled ? "Draining" : active.length ? `${active.length} active` : "Available"} />
+      <SummaryCard icon={<ShieldCheck />} label="Worker state" value={friendly(worker.status)} />
+      <SummaryCard icon={<Check />} label="Current workload" value={active.length ? `${active.length} active` : worker.status === "READY" ? "Available" : friendly(worker.status)} />
       <SummaryCard icon={<Activity />} label="Active jobs" value={String(active.length)} />
       <SummaryCard icon={<Server />} label="Cluster" value={detail.clusterName} />
     </div>
@@ -229,8 +237,7 @@ function OverviewTab({ detail, onEdit }: { detail: WorkerDetail; onEdit: () => v
           <Info label="Heartbeat sequence" value={String(worker.heartbeatSequence ?? "Unavailable")} />
           <Info label="Last heartbeat" value={age(worker.receivedAt)} />
           <Info label="Availability (24h)" value={`${Math.round(detail.availability24hPercent)}%`} />
-          <Info label="Restart count" value={String(detail.restartCount)} />
-        </dl><div className="heartbeat-dots" role="img" aria-label="Recent heartbeat status">{Array.from({ length: 18 }, (_, index) => <i className={worker.stale && index > 13 ? "missed" : ""} key={index} />)}</div></section>
+        </dl></section>
       </aside>
     </div>
   </div>;
@@ -319,7 +326,6 @@ function ConfigurationTab({ detail, onChanged }: { detail: WorkerDetail; onChang
   const [notes, setNotes] = useState(value.notes);
   const [startOnBoot, setStartOnBoot] = useState(value.startOnBoot);
   const [tags, setTags] = useState(Object.entries(value.tags));
-  const [showAllActivity, setShowAllActivity] = useState(false);
   useEffect(() => { setDisplayLabel(value.displayLabel); setNotes(value.notes); setStartOnBoot(value.startOnBoot); setTags(Object.entries(value.tags)); }, [query.data]);
   const save = useMutation({ mutationFn: () => topologyApi.updateWorkerConfiguration(workerId, { displayLabel, notes, startOnBoot, tags: Object.fromEntries(tags.filter(([key]) => key.trim())) }), onSuccess: () => { query.refetch(); onChanged(); } });
   return <div className="worker-configuration-tab">
@@ -329,21 +335,20 @@ function ConfigurationTab({ detail, onChanged }: { detail: WorkerDetail; onChang
         <label>Cluster<input value={value.clusterName} disabled /></label><label>Region<input value={value.region} disabled /></label>
         <label className="wide">Notes<textarea value={notes} onChange={event => setNotes(event.target.value)} placeholder="Operational notes for this worker" /></label>
       </div></section>
-      <section className="worker-card"><h2><Gauge size={18} /> Scheduling and runtime</h2><p>Control whether the agent starts automatically and accepts new assignments.</p><div className="worker-switch-list">
-        <SwitchRow label="Accept new jobs" description="Routing is controlled by the Drain and Enable actions." checked={value.routingEnabled} disabled />
+      <section className="worker-card"><h2><Gauge size={18} /> Scheduling and runtime</h2><p>Routing is controlled by the Drain worker and Enable routing actions above.</p><div className="worker-switch-list">
         <SwitchRow label="Start on platform boot" description="Launch this configured worker the next time PulseGrid starts." checked={startOnBoot} onChange={setStartOnBoot} />
       </div><div className="runtime-readonly"><span>Runtime environment</span><b>Docker worker runtime</b></div></section>
     </div>
     <section className="worker-card worker-tag-editor"><header><div><h2><Tag size={18} /> Tags</h2><p>Searchable metadata managed by the control plane.</p></div><button onClick={() => setTags(current => [...current, ["", ""]])}><Plus size={15} /> Add tag</button></header>
       <div>{tags.length ? tags.map(([key, tagValue], index) => <div className="tag-edit-row" key={index}><input aria-label={`Tag ${index + 1} key`} value={key} placeholder="Key" onChange={event => setTags(current => current.map((row, rowIndex) => rowIndex === index ? [event.target.value, row[1]] : row))} /><input aria-label={`Tag ${index + 1} value`} value={tagValue} placeholder="Value" onChange={event => setTags(current => current.map((row, rowIndex) => rowIndex === index ? [row[0], event.target.value] : row))} /><button aria-label={`Remove tag ${index + 1}`} onClick={() => setTags(current => current.filter((_, rowIndex) => rowIndex !== index))}><Trash2 size={16} /></button></div>) : <p>No tags configured.</p>}</div>
     </section>
-    <section className="worker-card worker-activity-card"><header><h2><Clock3 size={18} /> Recent configuration activity</h2>{value.activity.length > 4 && <button className="link-button" onClick={() => setShowAllActivity(current => !current)}>{showAllActivity ? "Show recent" : "View all events"}</button>}</header>{value.activity.length ? <ul>{(showAllActivity ? value.activity : value.activity.slice(0, 4)).map(item => <li key={item.activityId}><Check size={15} /><time>{formatDateTime(item.createdAt)}</time><div><b>{friendly(item.type)}</b><span>{item.description}</span></div><small>{item.actor}</small></li>)}</ul> : <p>No worker-specific configuration events yet.</p>}</section>
     <footer className="worker-config-actions"><button onClick={() => { setDisplayLabel(value.displayLabel); setNotes(value.notes); setStartOnBoot(value.startOnBoot); setTags(Object.entries(value.tags)); }}>Cancel</button><button className="primary" disabled={save.isPending} onClick={() => save.mutate()}><Save size={16} /> {save.isPending ? "Saving…" : "Save changes"}</button></footer>
     {save.isSuccess && <p className="notice" role="status">Worker configuration saved.</p>}{save.isError && <p className="error-banner" role="alert">Worker configuration could not be saved.</p>}
+    <ConfigurationActivityTable scope="worker" scopeId={workerId} />
   </div>;
 }
 
-function SwitchRow({ label, description, checked, onChange, disabled = false }: { label: string; description: string; checked: boolean; onChange?: (value: boolean) => void; disabled?: boolean }) { return <div><span><b>{label}</b><small>{description}</small></span><button type="button" className="toggle-switch" role="switch" aria-checked={checked} disabled={disabled} onClick={() => onChange?.(!checked)}><span /></button></div>; }
+function SwitchRow({ label, description, checked, onChange, disabled = false }: { label: string; description: string; checked: boolean; onChange?: (value: boolean) => void; disabled?: boolean }) { return <div><span><b>{label}</b><small>{description}</small></span><button type="button" className="toggle-switch" role="switch" aria-label={label} aria-checked={checked} disabled={disabled} onClick={() => onChange?.(!checked)}><span aria-hidden="true" /></button></div>; }
 
 function DebugTab({ detail }: { detail: WorkerDetail }) {
   const worker = detail.worker;
@@ -358,9 +363,9 @@ function DebugTab({ detail }: { detail: WorkerDetail }) {
   const system = worker.systemInformation;
   const payload = JSON.stringify({ workerId: worker.workerId, workerSessionId: worker.workerSessionId, region: worker.region, heartbeatSequence: worker.heartbeatSequence, status: worker.status, availableCpu: worker.availableCpu, availableMemoryMb: worker.availableMemoryMb, activeAttempts: worker.activeAttempts ?? [], observedAt: worker.observedAt }, null, 2);
   return <div className="worker-debug-tab">
-    <section className="worker-card diagnostics-card"><h2>Worker diagnostics</h2><div className="diagnostics-grid">
+    <section className="worker-card diagnostics-card"><h2>Worker diagnostics</h2><dl className="diagnostics-grid">
       <Info label="Cluster" value={detail.clusterName} /><Info label="Session ID" value={worker.workerSessionId ?? "Unavailable"} code /><Info label="Heartbeat sequence" value={String(worker.heartbeatSequence ?? "Unavailable")} /><Info label="Last heartbeat" value={age(worker.receivedAt)} /><Info label="Uptime" value={worker.sessionStartedAt ? duration(worker.sessionStartedAt) : "Unavailable"} /><Info label="Container runtime" value={`Docker ${system?.dockerVersion ?? "Unavailable"}`} /><Info label="Current state" value={friendly(worker.status)} /><Info label="Worker ID" value={worker.workerId} code /><Info label="IP address" value={system?.ipAddress ?? "Unavailable"} /><Info label="Operating system" value={system ? `${system.operatingSystem} ${system.operatingSystemVersion}` : "Unavailable"} /><Info label="Kernel" value={system?.kernelVersion ?? "Unavailable"} /><Info label="Architecture" value={system?.architecture ?? "Unavailable"} />
-    </div></section>
+    </dl></section>
     <section className="worker-card worker-agent-logs"><header><div><h2>Worker-agent logs</h2><p>Bounded local process output. Job logs remain on the individual job page.</p></div><label><Network size={15} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search logs" /></label></header>
       <div className="debug-log-table"><div className="head"><span>Time</span><span>Severity</span><span>Source</span><span>Message</span></div>{visibleLogs.length ? visibleLogs.map((item, index) => <div key={`${item.source}-${index}`}><time>{item.at ? formatMetricTime(item.at, true) : "—"}</time><span className={`severity ${item.severity.toLowerCase()}`}>{item.severity}</span><code title={item.source}>{item.source}</code><pre title={item.line}>{item.line}</pre></div>) : <p>No worker-agent log lines are available yet.</p>}{combined.length > 7 && <footer><span>Showing {visibleLogs.length} of {combined.length} bounded log lines</span><button className="link-button" onClick={() => setShowAllLogs(current => !current)}>{showAllLogs ? "Show latest 7" : "View all logs"}</button></footer>}</div>
     </section>

@@ -5,6 +5,7 @@ import com.pulsegrid.controlplane.cluster.ClusterView;
 import com.pulsegrid.controlplane.cluster.ClusterQueueService;
 import com.pulsegrid.controlplane.cluster.ClusterPerformanceService;
 import com.pulsegrid.controlplane.cluster.configuration.ClusterConfigurationService;
+import com.pulsegrid.controlplane.cluster.configuration.ConfigurationActivityService;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -31,13 +32,16 @@ public class ClusterController {
     private final ClusterQueueService queue;
     private final ClusterPerformanceService performance;
     private final ClusterConfigurationService configuration;
+    private final ConfigurationActivityService configurationActivity;
 
     public ClusterController(ClusterReader clusterReader, WorkerRegistry workers, JobSubmissionService jobs,
                              ClusterQueueService queue, ClusterPerformanceService performance,
-                             ClusterConfigurationService configuration) {
+                             ClusterConfigurationService configuration,
+                             ConfigurationActivityService configurationActivity) {
         this.clusterReader = clusterReader;
         this.workers=workers; this.jobs=jobs; this.queue=queue; this.performance=performance;
         this.configuration=configuration;
+        this.configurationActivity=configurationActivity;
     }
 
     @GetMapping("/{clusterId}") public ClusterView get(@PathVariable UUID clusterId){ return clusterReader.get(clusterId); }
@@ -73,6 +77,16 @@ public class ClusterController {
     public ClusterConfigurationService.Configuration configuration(@PathVariable UUID clusterId) {
         clusterReader.get(clusterId);
         return configuration.get(clusterId);
+    }
+
+    @GetMapping("/{clusterId}/configuration/activity")
+    public ConfigurationActivityService.ActivityPage configurationActivity(
+            @PathVariable UUID clusterId,
+            @org.springframework.web.bind.annotation.RequestParam(required=false) String q,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue="0") int page,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue="10") int size) {
+        clusterReader.get(clusterId);
+        return configurationActivity.forCluster(clusterId, q, page, size);
     }
 
     @PatchMapping("/{clusterId}/configuration")

@@ -8,6 +8,7 @@ import com.pulsegrid.controlplane.cluster.configuration.LocalWorkerProcessServic
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistry;
 import com.pulsegrid.controlplane.cluster.registry.WorkerView;
 import com.pulsegrid.controlplane.persistence.JsonbMapper;
+import com.pulsegrid.common.domain.WorkerStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -49,14 +50,10 @@ public class WorkerDetailService {
         WorkerView live = registry.view(workerId);
         WorkerRecord configured = record(workerId);
         List<JobRow> recentJobs = jobs(workerId, 5);
-        long restartCount = value(jdbc.queryForObject("""
-                SELECT count(*) FROM administrative_operations
-                WHERE operation_type='WORKER_RESTART' AND target_id=:workerId AND state='SUCCEEDED'
-                """, new MapSqlParameterSource("workerId", workerId), Long.class));
         double availability = availability(workerId);
         return new Detail(live, configured.clusterName(), configured.displayLabel(), configured.notes(),
                 configured.routingEnabled(), activeInTopology(workerId), configured.tags(), recentJobs,
-                restartCount, availability, processes.isRunning(workerId, configured.workerName()));
+                availability, processes.isRunning(workerId, configured.workerName()));
     }
 
     public Configuration configuration(UUID workerId) {
@@ -87,37 +84,76 @@ public class WorkerDetailService {
 
     public Configuration drain(UUID requester, UUID workerId) {
         WorkerRecord worker = record(workerId);
+        if (!processes.isRunning(workerId, worker.workerName())) {
+            throw new BadRequestException("The worker is not running and cannot be drained.");
+        }
+        if (worker.status() == WorkerStatus.DRAINING || worker.status() == WorkerStatus.DRAINED) {
+            return configuration(workerId);
+        }
+        if (worker.status() != WorkerStatus.READY && worker.status() != WorkerStatus.UNHEALTHY) {
+            throw new BadRequestException("Only a ready worker can begin draining.");
+        }
         clusterConfiguration.setRouting(requester, worker.clusterId(), workerId, false);
         return configuration(workerId);
     }
 
     public Configuration enable(UUID requester, UUID workerId) {
         WorkerRecord worker = record(workerId);
+        if (!processes.isRunning(workerId, worker.workerName())) {
+            throw new BadRequestException("Start the worker before enabling routing.");
+        }
+        if (worker.status() != WorkerStatus.DRAINED && worker.status() != WorkerStatus.DRAINING) {
+            throw new BadRequestException("Routing can be enabled only for a draining or drained worker.");
+        }
         clusterConfiguration.setRouting(requester, worker.clusterId(), workerId, true);
         return configuration(workerId);
     }
 
     public Configuration start(UUID requester, UUID workerId) {
         WorkerRecord worker = record(workerId);
+        if (processes.isRunning(workerId, worker.workerName())) {
+            throw new BadRequestException("The worker process is already running.");
+        }
+        if (!worker.status().isStopped() && worker.status() != WorkerStatus.UNKNOWN) {
+            throw new BadRequestException("Only a stopped worker can be started.");
+        }
         LocalTopology.WorkerDefinition definition = topology.read().workers().stream()
                 .filter(value -> value.id().equals(workerId)).findFirst()
                 .orElseThrow(() -> new NoSuchElementException("Worker is missing from the local topology."));
-        processes.start(definition, worker.region());
-        if (worker.routingEnabled()) registry.markRegistered(workerId);
-        jdbc.update("UPDATE workers SET status=:status,updated_at=:now WHERE id=:id",
-                new MapSqlParameterSource("id", workerId)
-                        .addValue("status", worker.routingEnabled() ? "REGISTERED" : "DRAINING")
-                        .addValue("now", Timestamp.from(clock.instant())));
-        activity(worker.clusterId(), workerId, "WORKER_STARTED", "Worker process started", requester);
+        Instant now = clock.instant();
+        registry.markStarting(workerId);
+        jdbc.update("UPDATE workers SET status='STARTING',routing_enabled=TRUE,last_status_change_at=:now,updated_at=:now WHERE id=:id",
+                new MapSqlParameterSource("id", workerId).addValue("now", Timestamp.from(now)));
+        topology.updateWorker(workerId, current -> new LocalTopology.WorkerDefinition(
+                current.id(), current.clusterId(), current.name(), current.cpu(), current.memoryMb(), current.vramMb(),
+                current.notes(), true, true));
+        try {
+            processes.start(definition, worker.region());
+        } catch (RuntimeException failure) {
+            registry.markOffline(workerId);
+            jdbc.update("UPDATE workers SET status='OFFLINE',routing_enabled=FALSE,updated_at=:now WHERE id=:id",
+                    new MapSqlParameterSource("id", workerId).addValue("now", Timestamp.from(clock.instant())));
+            throw failure;
+        }
+        activity(worker.clusterId(), workerId, "WORKER_STARTING", "Worker process launch requested", requester);
         return configuration(workerId);
     }
 
     public Configuration kill(UUID requester, UUID workerId) {
         WorkerRecord worker = record(workerId);
-        clusterConfiguration.setRouting(requester, worker.clusterId(), workerId, false);
+        if (worker.status() == WorkerStatus.KILLED || worker.status() == WorkerStatus.OFFLINE) {
+            return configuration(workerId);
+        }
+        Instant now = clock.instant();
+        registry.markKilling(workerId);
+        jdbc.update("UPDATE workers SET status='KILLING',routing_enabled=FALSE,last_status_change_at=:now,updated_at=:now WHERE id=:id",
+                new MapSqlParameterSource("id", workerId).addValue("now", Timestamp.from(now)));
+        topology.updateWorker(workerId, current -> new LocalTopology.WorkerDefinition(
+                current.id(), current.clusterId(), current.name(), current.cpu(), current.memoryMb(), current.vramMb(),
+                current.notes(), false, current.active()));
         processes.kill(workerId, worker.workerName());
-        registry.markOffline(workerId);
-        jdbc.update("UPDATE workers SET status='OFFLINE',routing_enabled=FALSE,updated_at=:now WHERE id=:id",
+        registry.markKilled(workerId);
+        jdbc.update("UPDATE workers SET status='KILLED',routing_enabled=FALSE,last_status_change_at=:now,updated_at=:now WHERE id=:id",
                 new MapSqlParameterSource("id", workerId).addValue("now", Timestamp.from(clock.instant())));
         activity(worker.clusterId(), workerId, "WORKER_KILLED",
                 "Worker process and active execution containers force-stopped", requester);
@@ -163,7 +199,7 @@ public class WorkerDetailService {
 
     private WorkerRecord record(UUID workerId) {
         return jdbc.query("""
-                SELECT w.id,w.cluster_id,w.name,w.display_label,w.notes,w.routing_enabled,w.tags::text,
+                SELECT w.id,w.cluster_id,w.name,w.display_label,w.notes,w.routing_enabled,w.tags::text,w.status,
                        c.name cluster_name,c.region
                 FROM workers w JOIN clusters c ON c.id=w.cluster_id
                 WHERE w.id=:id AND w.retired_at IS NULL
@@ -172,7 +208,7 @@ public class WorkerDetailService {
             return new WorkerRecord(rs.getObject("id", UUID.class), rs.getObject("cluster_id", UUID.class),
                     rs.getString("name"), rs.getString("display_label"), rs.getString("notes"),
                     rs.getBoolean("routing_enabled"), json.readStringMap(rs.getString("tags")),
-                    rs.getString("cluster_name"), rs.getString("region"));
+                    rs.getString("cluster_name"), rs.getString("region"), WorkerStatus.valueOf(rs.getString("status")));
         });
     }
 
@@ -228,17 +264,13 @@ public class WorkerDetailService {
         return cleaned;
     }
 
-    private static long value(Long value) {
-        return value == null ? 0 : value;
-    }
-
     private static Instant instant(Timestamp value) {
         return value == null ? null : value.toInstant();
     }
 
     public record Detail(WorkerView worker, String clusterName, String displayLabel, String notes,
                          boolean routingEnabled, boolean startOnBoot, Map<String, String> tags,
-                         List<JobRow> recentJobs, long restartCount, double availability24hPercent,
+                         List<JobRow> recentJobs, double availability24hPercent,
                          boolean processRunning) {
     }
 
@@ -259,6 +291,6 @@ public class WorkerDetailService {
 
     private record WorkerRecord(UUID workerId, UUID clusterId, String workerName, String displayLabel,
                                 String notes, boolean routingEnabled, Map<String, String> tags,
-                                String clusterName, String region) {
+                                String clusterName, String region, WorkerStatus status) {
     }
 }

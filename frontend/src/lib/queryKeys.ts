@@ -12,6 +12,8 @@ export const qk = {
   worker: (id: string) => ["worker", id] as const,
   workerDetail: (id: string) => ["worker", id, "detail"] as const,
   workerConfiguration: (id: string) => ["worker", id, "configuration"] as const,
+  configurationActivity: (scope: "cluster" | "worker", id: string, query: string, page: number) =>
+    [scope, id, "configuration-activity", query, page] as const,
   workerMetric: (id: string, metric: string, range: string) => ["worker", id, "metric", metric, range] as const,
   settings: ["settings"] as const,
   activity: ["activity"] as const,

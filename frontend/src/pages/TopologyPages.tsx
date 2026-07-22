@@ -404,12 +404,7 @@ function WorkerTable({
       key: "status",
       header: "Status",
       cell: (w) => (
-        <StatusBadge
-          status={w.stale ? "SUSPECT" : w.status}
-          label={
-            w.stale ? "Stale" : w.status[0] + w.status.slice(1).toLowerCase()
-          }
-        />
+        <StatusBadge status={w.status} label={w.status.toLowerCase().replaceAll("_", " ").replace(/(^|\s)\S/g, match => match.toUpperCase())} />
       ),
     },
     {
@@ -500,10 +495,7 @@ export function WorkersPage() {
       (!term || w.workerName.toLowerCase().includes(term)) &&
       (!params.get("region") || w.region === params.get("region")) &&
       (!params.get("cluster") || w.clusterId === params.get("cluster")) &&
-      (!params.get("health") ||
-        (params.get("health") === "STALE"
-          ? w.stale
-          : w.status === params.get("health"))) &&
+      (!params.get("health") || w.status === params.get("health")) &&
       (!params.get("availability") ||
         (params.get("availability") === "busy") === w.busy),
   );
@@ -561,7 +553,7 @@ export function WorkersPage() {
           </select>
         </label>
         <label>
-          <span className="sr-only">Health</span>
+          <span className="sr-only">Worker state</span>
           <select
             aria-label="Health"
             value={params.get("health") ?? ""}
@@ -569,9 +561,17 @@ export function WorkersPage() {
               update(params, setParams, "health", e.target.value)
             }
           >
-            <option value="">Health</option>
-            <option>HEALTHY</option>
-            <option>STALE</option>
+            <option value="">Worker state</option>
+            <option>READY</option>
+            <option>STARTING</option>
+            <option>DRAINING</option>
+            <option>DRAINED</option>
+            <option>RESTART_QUEUED</option>
+            <option>RESTARTING</option>
+            <option>KILLING</option>
+            <option>KILLED</option>
+            <option>OFFLINE</option>
+            <option>UNKNOWN</option>
             <option>UNHEALTHY</option>
           </select>
         </label>
@@ -656,7 +656,7 @@ function MiniWorkers({ rows, originLabel = "Workers" }: { rows: Worker[]; origin
       {rows.slice(0, 5).map((worker) => (
         <Link to={`/workers/${worker.workerId}`} state={navigationState(location, originLabel)} key={worker.workerId}>
           <span>{worker.workerName}</span>
-          <StatusBadge status={worker.stale ? "SUSPECT" : worker.status} />
+          <StatusBadge status={worker.status} />
           <span>
             {percent(
               used(worker.totalCpu, worker.availableCpu),
@@ -796,13 +796,9 @@ export function ClusterDetailPage() {
   if (cluster.isError) return <ErrorState retry={() => cluster.refetch()} />;
   const c = cluster.data!,
     workerRows = workers.data ?? [],
-    healthy = workerRows.filter(
-      (w) => !w.stale && w.status === "HEALTHY",
-    ).length,
-    degraded = workerRows.filter((w) => w.stale).length,
-    unhealthy = workerRows.filter((w) =>
-      ["UNHEALTHY", "OFFLINE"].includes(w.status),
-    ).length,
+    healthy = workerRows.filter((w) => ["READY", "DRAINED", "HEALTHY"].includes(w.status)).length,
+    degraded = workerRows.filter((w) => ["STARTING", "DRAINING", "RESTART_QUEUED", "RESTARTING", "SUSPECT"].includes(w.status)).length,
+    unhealthy = workerRows.filter((w) => w.status === "UNHEALTHY").length,
     unknown = Math.max(0, workerRows.length - healthy - degraded - unhealthy);
   const healthPercent = workerRows.length
     ? (healthy / workerRows.length) * 100
@@ -1106,7 +1102,7 @@ function LegacyWorkerDetailPage() {
         <div>
           <span className="title-status">
             <h1>{w.workerName}</h1>
-            <StatusBadge status={w.stale ? "SUSPECT" : w.status} />
+            <StatusBadge status={w.status} />
           </span>
           <p className="detail-meta-line">
             <span>

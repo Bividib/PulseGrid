@@ -2,11 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
-  BarChart3,
   Check,
-  CirclePlus,
-  DoorOpen,
-  Eye,
   Pencil,
   Plus,
   Trash2,
@@ -19,6 +15,7 @@ import { formatDateTime } from "../../lib/format";
 import { qk } from "../../lib/queryKeys";
 import { RegionLabel } from "../../components/ui/RegionLabel";
 import { Loading } from "../../pages/States";
+import { ConfigurationActivityTable } from "../../components/topology/ConfigurationActivityTable";
 
 const gb = (megabytes: number) =>
   Number((megabytes / 1024).toFixed(megabytes % 1024 ? 1 : 0));
@@ -207,20 +204,7 @@ export function ClusterConfigurationTab({ cluster }: { cluster: Cluster }) {
         </div>
         {(routing.error || remove.error) && <p className="form-error">The worker change could not be completed.</p>}
       </section>
-      <section className="configuration-card configuration-activity">
-        <SectionTitle number={4}>Recent Configuration Activity</SectionTitle>
-        <ul>
-          {value.activity.map((item) => (
-            <li key={item.activityId}>
-              <Check size={14} />
-              <time>{formatDateTime(item.createdAt)}</time>
-              {item.type.includes("ROUTING") ? <Eye size={15} /> : item.type === "WORKER_ADDED" ? <CirclePlus size={15} /> : item.type === "CLUSTER_UPDATED" ? <BarChart3 size={15} /> : <DoorOpen size={15} />}
-              <span>{item.description}</span>
-              <small>{item.actor}</small>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <ConfigurationActivityTable scope="cluster" scopeId={cluster.clusterId} />
       {drawer && <AddWorkerDrawer cluster={cluster} configuration={value} onClose={() => setDrawer(false)} onAdded={(next) => { refresh(next); setDrawer(false); }} />}
       {confirmation && (
         <WorkerConfirmationDialog

@@ -244,7 +244,7 @@ class ReleaseBoundaryPostgresIntegrationTest {
         UUID requester = createUser("restart-requester");
         UUID baselineSession = UUID.randomUUID();
         Instant now = Instant.parse("2026-07-16T14:00:00Z");
-        jdbc.update("UPDATE workers SET status='HEALTHY',worker_session_id=?,last_seen_at=? WHERE id=?",
+        jdbc.update("UPDATE workers SET status='READY',worker_session_id=?,last_seen_at=? WHERE id=?",
                 baselineSession, java.sql.Timestamp.from(now), EUROPE_WORKER);
         var workerRegistry = org.mockito.Mockito.mock(
                 com.pulsegrid.controlplane.cluster.registry.WorkerRegistry.class);
@@ -252,13 +252,14 @@ class ReleaseBoundaryPostgresIntegrationTest {
                 new NamedParameterJdbcTemplate(jdbc),
                 new JsonbMapper(new ObjectMapper().findAndRegisterModules()),
                 Clock.fixed(now, java.time.ZoneOffset.UTC),
-                workerRegistry);
+                workerRegistry,
+                org.mockito.Mockito.mock(com.pulsegrid.controlplane.cluster.configuration.LocalTopologyStore.class));
 
         var operation = service.restart(requester, EUROPE_WORKER);
 
         assertThat(operation.state()).isEqualTo("RUNNING");
         org.mockito.Mockito.verify(workerRegistry).fenceForRestart(EUROPE_WORKER, baselineSession);
-        assertThat(jdbc.queryForObject("SELECT status FROM workers WHERE id=?", String.class, EUROPE_WORKER)).isEqualTo("DRAINING");
+        assertThat(jdbc.queryForObject("SELECT status FROM workers WHERE id=?", String.class, EUROPE_WORKER)).isEqualTo("RESTART_QUEUED");
         var statusStore = new com.pulsegrid.controlplane.cluster.registry.WorkerStatusStore(
                 new NamedParameterJdbcTemplate(jdbc),
                 new SqlLoader(new org.springframework.core.io.DefaultResourceLoader()),
@@ -270,7 +271,7 @@ class ReleaseBoundaryPostgresIntegrationTest {
                 "worker-eu-a",
                 "eu",
                 2,
-                com.pulsegrid.common.domain.WorkerStatus.HEALTHY,
+                com.pulsegrid.common.domain.WorkerStatus.RESTARTING,
                 2,
                 2048,
                 null,
@@ -283,11 +284,11 @@ class ReleaseBoundaryPostgresIntegrationTest {
                 now.plusSeconds(1)
         ), true);
         assertThat(jdbc.queryForObject("SELECT status FROM workers WHERE id=?", String.class, EUROPE_WORKER))
-                .isEqualTo("DRAINING");
+                .isEqualTo("RESTARTING");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE aggregate_id=? AND event_type='command.worker.restart'", Integer.class, EUROPE_WORKER)).isEqualTo(1);
         service.finish();
         assertThat(service.get(operation.id()).state()).isEqualTo("RUNNING");
-        jdbc.update("UPDATE workers SET status='HEALTHY',worker_session_id=?,last_seen_at=? WHERE id=?",
+        jdbc.update("UPDATE workers SET status='READY',worker_session_id=?,last_seen_at=? WHERE id=?",
                 UUID.randomUUID(), java.sql.Timestamp.from(now.plusSeconds(1)), EUROPE_WORKER);
         service.finish();
         assertThat(service.get(operation.id()).state()).isEqualTo("SUCCEEDED");

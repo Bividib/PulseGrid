@@ -26,7 +26,9 @@ import { useAuth } from "../auth/AuthProvider";
 import { operationsApi, type SearchItem } from "../api/operations";
 import { useRealtime } from "../hooks/useRealtime";
 import { notificationsApi } from "../api/notifications";
+import { settingsApi } from "../api/settings";
 import { formatDateTime } from "../lib/format";
+import { qk } from "../lib/queryKeys";
 
 export function AppShell() {
   const { user, logout } = useAuth();
@@ -44,11 +46,25 @@ export function AppShell() {
   const notificationTrigger = useRef<HTMLButtonElement>(null);
   const notificationPanel = useRef<HTMLDivElement>(null);
 
+  const userSettings = useQuery({
+    queryKey: qk.settings,
+    queryFn: settingsApi.get,
+    enabled: Boolean(user),
+  });
   useEffect(() => {
-    document.documentElement.dataset.theme = "light";
-    document.documentElement.dataset.themePreference = "light";
-    localStorage.setItem("pulsegrid-theme", "light");
-  }, []);
+    const preference = userSettings.data?.theme ?? localStorage.getItem("pulsegrid-theme") ?? "system";
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const resolved = preference === "system" ? (media.matches ? "dark" : "light") : preference;
+      document.documentElement.dataset.theme = resolved;
+      document.documentElement.dataset.themePreference = preference;
+      localStorage.setItem("pulsegrid-theme", preference);
+    };
+    apply();
+    if (preference !== "system") return;
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [userSettings.data?.theme]);
   useEffect(() => {
     const timeout = window.setTimeout(() => setDebouncedTerm(term.trim()), 250);
     return () => window.clearTimeout(timeout);

@@ -132,7 +132,7 @@ public class JdbcRegionalPlacementRepository implements RegionalPlacementReposit
             ));
         }
         if (!Objects.equals(state.workerClusterId(), request.clusterId())
-                || state.workerStatus() != WorkerStatus.HEALTHY) {
+                || !state.workerStatus().isSchedulable()) {
             return Optional.of(skipped(
                     RegionalPlacementStatus.WORKER_NOT_AVAILABLE,
                     request,

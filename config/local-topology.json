@@ -64,7 +64,7 @@
     "memoryMb" : 2048,
     "vramMb" : 0,
     "notes" : "",
-    "routingEnabled" : false,
+    "routingEnabled" : true,
     "active" : true
   } ]
 }

@@ -58,7 +58,7 @@ public class HeartbeatPublisher {
                 properties.name(),
                 properties.region(),
                 sequence.incrementAndGet(),
-                WorkerStatus.HEALTHY.name(),
+                WorkerStatus.READY.name(),
                 properties.cpu(),
                 properties.memoryMb(),
                 properties.vramMb(),

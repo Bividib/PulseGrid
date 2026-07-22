@@ -2,6 +2,7 @@ import { apiRequest } from "./client";
 import type {
   Cluster,
   ClusterConfiguration,
+  ConfigurationActivityPage,
   ClusterPerformance,
   ClusterQueuePage,
   JobPage,
@@ -60,6 +61,10 @@ export const topologyApi = {
   },
   clusterConfiguration: (id: string) =>
     apiRequest<ClusterConfiguration>(`/api/clusters/${id}/configuration`),
+  clusterConfigurationActivity: (id: string, q: string, page: number, size = 10) => {
+    const query = new URLSearchParams({ q, page: String(page), size: String(size) });
+    return apiRequest<ConfigurationActivityPage>(`/api/clusters/${id}/configuration/activity?${query}`);
+  },
   updateClusterConfiguration: (
     id: string,
     value: { name: string; description: string },
@@ -102,6 +107,10 @@ export const topologyApi = {
   workerDetail: (id: string) => apiRequest<WorkerDetail>(`/api/workers/${id}/detail`),
   workerConfiguration: (id: string) =>
     apiRequest<WorkerConfiguration>(`/api/workers/${id}/configuration`),
+  workerConfigurationActivity: (id: string, q: string, page: number, size = 10) => {
+    const query = new URLSearchParams({ q, page: String(page), size: String(size) });
+    return apiRequest<ConfigurationActivityPage>(`/api/workers/${id}/configuration/activity?${query}`);
+  },
   updateWorkerConfiguration: (
     id: string,
     value: { displayLabel: string; notes: string; startOnBoot: boolean; tags: Record<string, string> },

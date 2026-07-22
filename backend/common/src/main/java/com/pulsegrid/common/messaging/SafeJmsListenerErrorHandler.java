@@ -25,9 +25,12 @@ public final class SafeJmsListenerErrorHandler implements ErrorHandler {
             return;
         }
 
+        Throwable root = rootCause(throwable);
         log.error(
-                "JMS handler failed with a retryable error type={}",
-                throwable == null ? "unknown" : throwable.getClass().getName()
+                "JMS handler failed with a retryable error type={} causeType={} causeMessage={}",
+                throwable == null ? "unknown" : throwable.getClass().getName(),
+                root == null ? "unknown" : root.getClass().getName(),
+                root == null || root.getMessage() == null ? "(no message)" : root.getMessage()
         );
     }
 
@@ -40,5 +43,13 @@ public final class SafeJmsListenerErrorHandler implements ErrorHandler {
             current = current.getCause();
         }
         return null;
+    }
+
+    private Throwable rootCause(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null && current.getCause() != null && current.getCause() != current) {
+            current = current.getCause();
+        }
+        return current;
     }
 }

@@ -50,7 +50,7 @@ public class OperatorOperationService {
         Integer fresh = jdbc.queryForObject("""
                 SELECT count(*) FROM clusters c WHERE c.id=:id
                   AND c.last_capacity_report_at >= :freshAfter
-                  AND EXISTS (SELECT 1 FROM workers w WHERE w.cluster_id=c.id AND w.status='HEALTHY' AND w.last_seen_at >= :freshAfter)
+                  AND EXISTS (SELECT 1 FROM workers w WHERE w.cluster_id=c.id AND w.status='READY' AND w.last_seen_at >= :freshAfter)
                 """, new MapSqlParameterSource().addValue("id", clusterId).addValue("freshAfter", timestamp(now.minusSeconds(30))), Integer.class);
         if (fresh == null || fresh == 0) {
             insert(operationId, "CLUSTER_RESUME", "cluster", clusterId, requesterId, "FAILED", "Fresh capacity and a healthy worker are required before resume.", now);
