@@ -18,4 +18,7 @@ export const qk = {
   settings: ["settings"] as const,
   activity: ["activity"] as const,
   policies: ["policies"] as const,
+  brokerQueues: (q: string) => ["broker", "queues", q] as const,
+  brokerMessages: (queue: string, q: string, type: string, page: number) => ["broker", queue, "messages", q, type, page] as const,
+  brokerMessage: (queue: string, messageId: string) => ["broker", queue, "message", messageId] as const,
 };

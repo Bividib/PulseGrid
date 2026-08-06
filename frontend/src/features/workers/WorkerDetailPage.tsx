@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import {
-  Activity, AlertTriangle, Box, Check, CircleStop, Clock3, Copy, Cpu, Database,
+  Activity, AlertTriangle, Box, Check, CircleStop, Clock3, Cpu, Database,
   Gauge, HeartPulse, MemoryStick, Network, Pencil, Play, Plus, RotateCw,
   Save, Server, Settings2, ShieldCheck, Tag, Trash2, X,
 } from "lucide-react";
@@ -216,7 +216,7 @@ function OverviewTab({ detail, onEdit }: { detail: WorkerDetail; onEdit: () => v
         </section>
         <section className="worker-card running-jobs-card">
           <header><div><h2>Running jobs</h2><p>Attempts currently executing on this worker.</p></div>
-            <Link to={`/jobs?workerId=${worker.workerId}`} state={navigationState(location, "Worker")}>View all jobs →</Link></header>
+            <Link to={`/jobs?workerId=${encodeURIComponent(worker.workerId)}&workerName=${encodeURIComponent(worker.workerName)}`} state={navigationState(location, "Worker")}>View all jobs →</Link></header>
           <WorkerJobs rows={detail.recentJobs.filter(job => !terminal.has(job.status))} />
         </section>
       </div>
@@ -352,26 +352,29 @@ function SwitchRow({ label, description, checked, onChange, disabled = false }: 
 
 function DebugTab({ detail }: { detail: WorkerDetail }) {
   const worker = detail.worker;
-  const logs = useQuery({ queryKey: ["worker", worker.workerId, "logs"], queryFn: () => topologyApi.workerLogs(worker.workerId, 100), retry: false, refetchInterval: 10000 });
+  const logs = useQuery({ queryKey: ["worker", worker.workerId, "logs"], queryFn: () => topologyApi.workerLogs(worker.workerId, 500), retry: false, refetchInterval: 5_000 });
   const [search, setSearch] = useState("");
-  const [showAllLogs, setShowAllLogs] = useState(false);
+  const [logPage, setLogPage] = useState(0);
+  const pageSize = 20;
   const combined = useMemo(() => [
     ...(logs.data?.stdout ?? []).map(line => parseAgentLog(line, "stdout")),
     ...(logs.data?.stderr ?? []).map(line => parseAgentLog(line, "stderr")),
-  ].filter(item => !search || item.line.toLowerCase().includes(search.toLowerCase())).slice(-100), [logs.data, search]);
-  const visibleLogs = showAllLogs ? combined : combined.slice(-7);
+  ].filter(item => !search || item.line.toLowerCase().includes(search.toLowerCase()))
+    .sort((left, right) => left.at && right.at ? left.at.localeCompare(right.at) : 0), [logs.data, search]);
+  const totalLogPages = Math.max(1, Math.ceil(combined.length / pageSize));
+  const safeLogPage = Math.min(logPage, totalLogPages - 1);
+  const pageEnd = combined.length - safeLogPage * pageSize;
+  const visibleLogs = combined.slice(Math.max(0, pageEnd - pageSize), pageEnd);
   const system = worker.systemInformation;
-  const payload = JSON.stringify({ workerId: worker.workerId, workerSessionId: worker.workerSessionId, region: worker.region, heartbeatSequence: worker.heartbeatSequence, status: worker.status, availableCpu: worker.availableCpu, availableMemoryMb: worker.availableMemoryMb, activeAttempts: worker.activeAttempts ?? [], observedAt: worker.observedAt }, null, 2);
+  useEffect(() => setLogPage(0), [search]);
   return <div className="worker-debug-tab">
     <section className="worker-card diagnostics-card"><h2>Worker diagnostics</h2><dl className="diagnostics-grid">
       <Info label="Cluster" value={detail.clusterName} /><Info label="Session ID" value={worker.workerSessionId ?? "Unavailable"} code /><Info label="Heartbeat sequence" value={String(worker.heartbeatSequence ?? "Unavailable")} /><Info label="Last heartbeat" value={age(worker.receivedAt)} /><Info label="Uptime" value={worker.sessionStartedAt ? duration(worker.sessionStartedAt) : "Unavailable"} /><Info label="Container runtime" value={`Docker ${system?.dockerVersion ?? "Unavailable"}`} /><Info label="Current state" value={friendly(worker.status)} /><Info label="Worker ID" value={worker.workerId} code /><Info label="IP address" value={system?.ipAddress ?? "Unavailable"} /><Info label="Operating system" value={system ? `${system.operatingSystem} ${system.operatingSystemVersion}` : "Unavailable"} /><Info label="Kernel" value={system?.kernelVersion ?? "Unavailable"} /><Info label="Architecture" value={system?.architecture ?? "Unavailable"} />
     </dl></section>
-    <section className="worker-card worker-agent-logs"><header><div><h2>Worker-agent logs</h2><p>Bounded local process output. Job logs remain on the individual job page.</p></div><label><Network size={15} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search logs" /></label></header>
-      <div className="debug-log-table"><div className="head"><span>Time</span><span>Severity</span><span>Source</span><span>Message</span></div>{visibleLogs.length ? visibleLogs.map((item, index) => <div key={`${item.source}-${index}`}><time>{item.at ? formatMetricTime(item.at, true) : "—"}</time><span className={`severity ${item.severity.toLowerCase()}`}>{item.severity}</span><code title={item.source}>{item.source}</code><pre title={item.line}>{item.line}</pre></div>) : <p>No worker-agent log lines are available yet.</p>}{combined.length > 7 && <footer><span>Showing {visibleLogs.length} of {combined.length} bounded log lines</span><button className="link-button" onClick={() => setShowAllLogs(current => !current)}>{showAllLogs ? "Show latest 7" : "View all logs"}</button></footer>}</div>
+    <section className="worker-card worker-agent-logs"><header><div><h2>Worker-agent logs</h2><p>Control-plane and worker-process output, refreshed every 5 seconds. Container stdout and stderr are separate job logs.</p></div><label><Network size={15} /><input aria-label="Search worker-agent logs" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search agent logs" /></label></header>
+      <div className="debug-log-table"><div className="head"><span>Time</span><span>Severity</span><span>Source</span><span>Message</span></div>{visibleLogs.length ? visibleLogs.map((item, index) => <div key={`${item.source}-${item.at ?? "undated"}-${index}`}><time>{item.at ? formatMetricTime(item.at, true) : "—"}</time><span className={`severity ${item.severity.toLowerCase()}`}>{item.severity}</span><code title={item.source}>{item.source}</code><pre title={item.line}>{item.line}</pre></div>) : <p>No worker-agent log lines are available yet.</p>}<footer><span>{combined.length ? `Latest ${combined.length} bounded lines · page ${safeLogPage + 1} of ${totalLogPages}` : "The latest 500 lines are requested from each agent stream."}</span><nav aria-label="Worker-agent log pages"><button disabled={safeLogPage >= totalLogPages - 1} onClick={() => setLogPage(Math.min(totalLogPages - 1, safeLogPage + 1))}>Older</button><button disabled={safeLogPage === 0} onClick={() => setLogPage(Math.max(0, safeLogPage - 1))}>Newer</button></nav></footer></div>
     </section>
-    <div className="debug-bottom-grid"><section className="worker-card active-containers"><h2>Running containers</h2>{worker.activeAttempts?.length ? worker.activeAttempts.map(attempt => <article key={attempt.attemptId}><Box size={18} /><div><b>{attempt.image}</b><code>{attempt.executionId ?? "Container starting"}</code></div><span>Attempt #{attempt.attemptNumber}</span></article>) : <p>No active worker containers.</p>}</section>
-      <section className="worker-card developer-tools"><h2>Developer tools</h2><button onClick={() => navigator.clipboard.writeText(payload)}><Copy size={16} /> Copy diagnostics</button><p>Read-only diagnostics are available. Interactive shell access is intentionally disabled.</p></section></div>
-    <section className="worker-card heartbeat-payload"><header><h2>Recent heartbeat payload</h2><button onClick={() => navigator.clipboard.writeText(payload)}><Copy size={15} /> Copy</button></header><pre>{payload}</pre></section>
+    <section className="worker-card active-containers"><header><div><h2>Running containers</h2><p>Open a job to follow its live stdout or stderr stream.</p></div></header>{worker.activeAttempts?.length ? worker.activeAttempts.map(attempt => <Link className="active-container-link" to={`/jobs/${attempt.jobId}?tab=logs&attempt=${attempt.attemptNumber}`} key={attempt.attemptId}><Box size={18} /><div><b>{attempt.image}</b><code>{attempt.executionId ?? "Container starting"}</code></div><span>Attempt #{attempt.attemptNumber} · View job logs →</span></Link>) : <p>No active worker containers.</p>}</section>
   </div>;
 }
 

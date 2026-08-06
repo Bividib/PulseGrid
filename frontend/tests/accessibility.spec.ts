@@ -327,6 +327,13 @@ async function mockProtectedApi(page: Page) {
           totalWorkers: 1,
           generatedAt: "2026-07-16T12:00:00Z",
         },
+        "/api/administration/broker-status": {
+          health: "HEALTHY", connection: "CONNECTED", messageVpn: "pulsegrid", vpnState: "up",
+          ingressRate: 8.4, egressRate: 8.1, queuedMessages: 3, deliveryIncidents: 0,
+          connectedConsumers: 7, expectedConsumers: 7, uptimeSeconds: 310760,
+          generatedAt: "2026-07-16T12:00:00Z", lastSuccessfulAt: "2026-07-16T12:00:00Z",
+          stale: false, brokerManagerUrl: "http://localhost:8081",
+        },
         "/api/notifications": {
           items: [],
           page: 0,
@@ -434,7 +441,6 @@ const protectedRoutes = [
   { hash: `/clusters/${ids.cluster}?tab=configuration`, heading: cluster.name },
   { hash: "/workers", heading: "Workers" },
   { hash: `/workers/${ids.worker}`, heading: worker.workerName },
-  { hash: "/history", heading: "History" },
   { hash: "/settings", heading: "Settings" },
 ] as const;
 
@@ -477,7 +483,6 @@ test("dark appearance has no light-only surfaces across protected routes", async
     `/workers/${ids.worker}?tab=metrics`,
     `/workers/${ids.worker}?tab=configuration`,
     `/workers/${ids.worker}?tab=debug`,
-    "/history",
     "/settings",
   ];
 
@@ -902,10 +907,8 @@ test("detail-page back links preserve the actual navigation trail", async ({ pag
   await expect(page).toHaveURL(/\/#\/clusters$/);
 
   await page.goto("/#/history");
-  await page.getByRole("link", { name: job.name, exact: true }).click();
-  await expect(page.getByRole("link", { name: "Back to History", exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Back to History", exact: true }).click();
-  await expect(page).toHaveURL(/\/#\/history$/);
+  await expect(page).toHaveURL(/\/#\/jobs$/);
+  await expect(page.getByRole("link", { name: "History", exact: true })).toHaveCount(0);
 
   await page.goto("/#/jobs");
   await page.getByRole("link", { name: job.name, exact: true }).click();
@@ -945,6 +948,149 @@ test("cluster view-all jobs reuses the filtered jobs page", async ({ page }) => 
 
   await page.goto("/#/jobs");
   await expect(page.getByRole("link", { name: "Back to Cluster", exact: true })).toHaveCount(0);
+});
+
+test("worker view-all jobs exposes and applies the worker filter", async ({ page }) => {
+  await mockProtectedApi(page);
+  await page.goto(`/#/workers/${ids.worker}`);
+
+  const filteredJobsRequest = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/api/jobs" && url.searchParams.get("workerId") === ids.worker;
+  });
+  await page.getByRole("link", { name: /^View all jobs/ }).click();
+
+  await filteredJobsRequest;
+  await expect(page).toHaveURL(new RegExp(`/jobs\\?workerId=${ids.worker}`));
+  await expect(page.getByLabel("Worker", { exact: true })).toHaveValue(worker.workerName);
+  await expect(page.getByRole("link", { name: "Back to Worker", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+  await expect(page.getByLabel("Worker", { exact: true })).toHaveValue("");
+  await expect(page).not.toHaveURL(/workerId=/);
+});
+
+test("job and worker searches submit on Enter or after a typing pause", async ({ page }) => {
+  await mockProtectedApi(page);
+  await page.route((url) => url.pathname === "/api/jobs", async (route) => {
+    const url = new URL(route.request().url());
+    const filtered = Boolean(url.searchParams.get("q") || url.searchParams.get("workerName"));
+    await route.fulfill({
+      json: {
+        items: filtered ? [] : [job],
+        page: 0,
+        size: 25,
+        totalItems: filtered ? 0 : 1,
+        totalPages: filtered ? 0 : 1,
+        sort: "createdAt,desc",
+      },
+    });
+  });
+  await page.goto("/#/jobs");
+
+  await page.getByLabel("Search jobs", { exact: true }).fill("NO-SUCH-JOB");
+  const enteredRequest = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/api/jobs" && url.searchParams.get("q") === "NO-SUCH-JOB";
+  });
+  const enteredAt = Date.now();
+  await page.getByLabel("Search jobs", { exact: true }).press("Enter");
+  await enteredRequest;
+  expect(Date.now() - enteredAt).toBeLessThan(450);
+  await expect(page.getByText("No jobs match these filters.", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/q=NO-SUCH-JOB/);
+
+  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+  const debouncedRequest = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/api/jobs" && url.searchParams.get("workerName") === "KAJHSCF";
+  });
+  await page.getByLabel("Worker", { exact: true }).fill("KAJHSCF");
+  await debouncedRequest;
+  await expect(page.getByText("No jobs match these filters.", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Worker", { exact: true })).toBeFocused();
+  await page.getByLabel("Worker", { exact: true }).pressSequentially("-MORE");
+  await expect(page.getByLabel("Worker", { exact: true })).toHaveValue("KAJHSCF-MORE");
+  await expect(page.getByLabel("Created", { exact: true })).toHaveCount(1);
+  await expect(page.getByLabel("Created to", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Metrics", exact: true })).toHaveCount(0);
+});
+
+test("worker debug separates agent output from paginated job logs", async ({ page }) => {
+  await mockProtectedApi(page);
+  const activeWorker = {
+    ...worker,
+    status: "READY",
+    activeAttempts: [{
+      jobId: ids.job,
+      attemptId: ids.attempt,
+      attemptNumber: 1,
+      executionId: "container-accessibility-1",
+      image: "python:3.12-slim",
+      requestedCpu: 1,
+      requestedMemoryMb: 128,
+      startedAt: "2026-07-13T12:00:01Z",
+    }],
+  };
+  await page.route(`**/api/workers/${ids.worker}`, route => route.fulfill({ json: activeWorker }));
+  await page.route(`**/api/workers/${ids.worker}/logs?*`, route => route.fulfill({
+    json: {
+      stdout: Array.from({ length: 45 }, (_, index) => `2026-07-13T12:00:${String(index).padStart(2, "0")}Z INFO 1 --- [worker] pulsegrid.Worker : agent line ${index + 1}`),
+      stderr: [],
+    },
+  }));
+
+  await page.goto(`/#/workers/${ids.worker}?tab=debug`);
+  await expect(page.getByText("Recent heartbeat payload", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Developer tools", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/Container stdout and stderr are separate job logs/)).toBeVisible();
+  await expect(page.getByText("Latest 45 bounded lines · page 1 of 3", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Older", exact: true }).click();
+  await expect(page.getByText("Latest 45 bounded lines · page 2 of 3", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /View job logs/ })).toHaveAttribute(
+    "href",
+    `#/jobs/${ids.job}?tab=logs&attempt=1`,
+  );
+});
+
+test("failed lifecycle events use causal ordering and plain failure language", async ({ page }) => {
+  await mockProtectedApi(page);
+  const failedAt = "2026-07-13T12:00:03.000Z";
+  const failedJob = { ...job, status: "DEAD_LETTER", retryCount: 1, maxRetries: 1, finishedAt: failedAt };
+  const failedAttempt = {
+    attemptId: ids.attempt,
+    jobId: ids.job,
+    attemptNumber: 1,
+    status: "FAILED",
+    clusterId: ids.cluster,
+    clusterName: cluster.name,
+    region: "eu",
+    workerId: ids.worker,
+    workerName: worker.workerName,
+    exitCode: 2,
+    startedAt: "2026-07-13T12:00:01Z",
+    finishedAt: failedAt,
+    stdoutAvailable: true,
+    stderrAvailable: true,
+    artifactAvailable: false,
+  };
+  const sameTimestampEvents = [
+    { eventId: "60000000-0000-0000-0000-000000000012", jobId: ids.job, attemptId: ids.attempt, eventType: "job.retrying", payload: { retryCount: 1 }, createdAt: failedAt },
+    { eventId: "60000000-0000-0000-0000-000000000011", jobId: ids.job, attemptId: ids.attempt, eventType: "attempt.failed", payload: { exitCode: 2 }, createdAt: failedAt },
+    { eventId: "60000000-0000-0000-0000-000000000013", jobId: ids.job, attemptId: ids.attempt, eventType: "job.dead_lettered", payload: { retryCount: 1, maxRetries: 1 }, createdAt: failedAt },
+  ];
+  await page.route(url => url.pathname === `/api/jobs/${ids.job}`, route => route.fulfill({ json: failedJob }));
+  await page.route(url => url.pathname === `/api/jobs/${ids.job}/attempts`, route => route.fulfill({ json: [failedAttempt] }));
+  await page.route(url => url.pathname === `/api/jobs/${ids.job}/events`, route => route.fulfill({ json: sameTimestampEvents }));
+
+  await page.goto(`/#/jobs/${ids.job}?tab=events`);
+  await expect(page.locator(".event-row summary > b")).toHaveText([
+    "Attempt failed",
+    "Job retrying",
+    "Job failed",
+  ]);
+  await expect(page.getByText(/dead[ -]?letter/i)).toHaveCount(0);
+  await expect(page.getByText("Failed", { exact: true }).first()).toBeVisible();
 });
 
 test("cluster list availability uses live worker capacity instead of the cluster ceiling", async ({ page }) => {

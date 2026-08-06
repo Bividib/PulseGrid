@@ -58,4 +58,23 @@ class UiProjectionServiceTest {
         assertThat(event.message()).isEqualTo("Attempt failed.");
         assertThat(event.payload()).doesNotContainKey("failureReason");
     }
+
+    @Test
+    void presentsRetryExhaustionAsAPlainFailure() {
+        UiJobEvent event = service.toUiEvent(new JobEventProjectionRow(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "job.dead_lettered",
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "DEAD_LETTER",
+                "FAILED",
+                "demo-job",
+                Map.of("retryCount", 1, "maxRetries", 1),
+                Instant.parse("2026-06-20T12:00:00Z")
+        ));
+
+        assertThat(event.message()).isEqualTo("Job failed after exhausting its retry allowance.");
+        assertThat(event.message()).doesNotContainIgnoringCase("dead letter");
+    }
 }

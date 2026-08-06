@@ -297,7 +297,6 @@ ensure_queue "q.pulsegrid.worker.eu.worker-eu-b" "exclusive"
 ensure_queue "q.pulsegrid.worker.eu.worker-eu-c" "exclusive"
 ensure_queue "q.pulsegrid.worker.am.worker-am-a" "exclusive"
 ensure_queue "q.pulsegrid.worker.am.worker-am-b" "exclusive"
-ensure_queue "q.pulsegrid.realtime" "non-exclusive"
 ensure_queue "q.pulsegrid.metrics" "non-exclusive"
 
 echo "Provisioning topic subscriptions..."
@@ -331,8 +330,6 @@ for worker in worker-am-a worker-am-b; do
   ensure_subscription "$queue_name" "pulsegrid/command/worker/am/${worker}/restart/v1"
 done
 
-ensure_subscription "q.pulsegrid.realtime" "pulsegrid/ui/>"
-ensure_subscription "q.pulsegrid.realtime" "pulsegrid/job/>"
 ensure_subscription "q.pulsegrid.metrics" "pulsegrid/worker/*/*/heartbeat/v1"
 
 echo "Solace provisioning complete."

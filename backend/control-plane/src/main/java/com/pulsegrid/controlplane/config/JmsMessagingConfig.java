@@ -39,6 +39,10 @@ public class JmsMessagingConfig {
         connectionFactory.setReconnectRetries(-1);
         connectionFactory.setReconnectRetryWaitInMillis(3000);
         connectionFactory.setRespectTTL(true);
+        // Queue browsing completes asynchronously in the Solace provider. A bounded
+        // timeout lets the management API receive the full browse snapshot instead
+        // of observing an empty enumeration immediately after the flow starts.
+        connectionFactory.setBrowserTimeoutInMS(3000);
         connectionFactory.setDirectTransport(false);
         return connectionFactory;
     }

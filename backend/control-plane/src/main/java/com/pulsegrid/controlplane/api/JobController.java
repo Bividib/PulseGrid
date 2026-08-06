@@ -65,11 +65,12 @@ public class JobController {
     public JobPage list(@AuthenticationPrincipal PulseGridPrincipal principal,
             @RequestParam(required=false) String q, @RequestParam(required=false, name="status") List<String> statuses,
             @RequestParam(required=false) String region, @RequestParam(required=false) UUID workerId,
+            @RequestParam(required=false) String workerName,
             @RequestParam(required=false) Integer priority,
             @RequestParam(required=false) java.time.Instant createdFrom, @RequestParam(required=false) java.time.Instant createdTo,
             @RequestParam(defaultValue="0") int page, @RequestParam(defaultValue="25") int size,
             @RequestParam(defaultValue="createdAt,desc") String sort) {
-        return jobSubmissionService.list(principal.userId(), new JobListQuery(q,statuses,region,workerId,priority,createdFrom,createdTo,page,size,sort));
+        return jobSubmissionService.list(principal.userId(), new JobListQuery(q,statuses,region,workerId,workerName,priority,createdFrom,createdTo,page,size,sort));
     }
 
     @GetMapping("/{jobId}")

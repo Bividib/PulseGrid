@@ -265,7 +265,6 @@ q.pulsegrid.worker.eu.worker-b
 q.pulsegrid.worker.eu.worker-c
 q.pulsegrid.worker.am.worker-a
 q.pulsegrid.worker.am.worker-b
-q.pulsegrid.realtime
 q.pulsegrid.metrics
 q.pulsegrid.dlq
 ```

@@ -7,7 +7,6 @@ import {
   ChevronRight,
   CircleAlert,
   Clock3,
-  Mail,
   Play,
   RotateCcw,
   Route,
@@ -19,7 +18,7 @@ import {
 } from "lucide-react";
 import { jobsApi } from "../api/jobs";
 import type { Attempt, Event as JobEvent, JobDetail } from "../api/contracts";
-import { StatusBadge } from "../components/ui/StatusBadge";
+import { StatusBadge, statusLabel } from "../components/ui/StatusBadge";
 import { RegionLabel } from "../components/ui/RegionLabel";
 import {
   formatDateTime,
@@ -507,7 +506,7 @@ function Overview({
               ["Queued", value.queuedAt],
               ["Routed", value.routedAt],
               ["Started", value.startedAt],
-              [value.status, value.finishedAt],
+              [statusLabel(value.status), value.finishedAt],
             ].map(([label, time]) => (
               <li key={String(label)} className={time ? "complete" : "pending"}>
                 <span />
@@ -641,7 +640,7 @@ function AttemptTable({ attempts }: { attempts: Attempt[] }) {
               <td>
                 <span
                   className="attempt-status-tip"
-                  title={`${attempt.status.replaceAll("_", " ")}${attempt.exitCode == null ? "" : ` · Exit code ${attempt.exitCode}`}${attempt.failureSummary ? ` · ${attempt.failureSummary}` : ""}`}
+                  title={`${statusLabel(attempt.status)}${attempt.exitCode == null ? "" : ` · Exit code ${attempt.exitCode}`}${attempt.failureSummary ? ` · ${attempt.failureSummary}` : ""}`}
                 >
                   <StatusBadge status={attempt.status} />
                   {attempt.exitCode != null && (
@@ -747,18 +746,18 @@ const EVENT_PRESENTATIONS: Record<string, EventPresentation> = {
     tone: "warning",
   },
   "job.dead_lettered": {
-    label: "Job dead lettered",
+    label: "Job failed",
     description: () =>
-      "Maximum retries were reached and the job moved to the dead letter queue.",
-    icon: Mail,
-    tone: "purple",
+      "Maximum retries were reached, so the job entered its final failed state.",
+    icon: XCircle,
+    tone: "danger",
   },
   "job.dead-lettered": {
-    label: "Job dead lettered",
+    label: "Job failed",
     description: () =>
-      "Maximum retries were reached and the job moved to the dead letter queue.",
-    icon: Mail,
-    tone: "purple",
+      "Maximum retries were reached, so the job entered its final failed state.",
+    icon: XCircle,
+    tone: "danger",
   },
   "job.cancel_requested": {
     label: "Cancellation requested",
@@ -790,7 +789,34 @@ function eventValue(key: string, value: unknown) {
   if (/at$/i.test(key) && typeof value === "string")
     return formatDateTime(value, value);
   if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (value === "DEAD_LETTER") return "Failed";
   return String(value).replaceAll("_", " ");
+}
+
+const EVENT_PRECEDENCE: Record<string, number> = {
+  "job.queued": 10,
+  "job.routed": 20,
+  "attempt.assigned": 30,
+  "attempt.started": 40,
+  "job.cancel_requested": 45,
+  "attempt.completed": 50,
+  "attempt.failed": 50,
+  "attempt.timed_out": 50,
+  "attempt.cancelled": 50,
+  "attempt.lost": 50,
+  "attempt.placement_rejected": 50,
+  "job.retrying": 60,
+  "job.cancelled": 60,
+  "job.dead_lettered": 70,
+  "job.dead-lettered": 70,
+};
+
+function compareLifecycleEvents(left: JobEvent, right: JobEvent) {
+  const chronological =
+    new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime();
+  if (chronological) return chronological;
+  return (EVENT_PRECEDENCE[left.eventType] ?? 55) -
+    (EVENT_PRECEDENCE[right.eventType] ?? 55);
 }
 
 function EventRow({ event }: { event: JobEvent }) {
@@ -839,9 +865,7 @@ function EventHistory({
   attempts: Attempt[];
   events: JobEvent[];
 }) {
-  const orderedEvents = [...events].sort(
-    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
-  );
+  const orderedEvents = [...events].sort(compareLifecycleEvents);
   const latest = orderedEvents.at(-1)!;
   const latestPresentation = eventPresentation(latest);
   const attemptIds = new Set(attempts.map((attempt) => attempt.attemptId));
@@ -878,7 +902,7 @@ function EventHistory({
   });
   const outcome =
     job.status === "DEAD_LETTER"
-      ? "Dead lettered"
+      ? "Failed"
       : friendlyFieldName(job.status)
           .toLowerCase()
           .replace(/^./, (value) => value.toUpperCase());

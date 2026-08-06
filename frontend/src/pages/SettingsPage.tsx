@@ -1,13 +1,12 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Bell, BriefcaseBusiness, Check, Moon, RefreshCw, Save, Sun, UserRound } from "lucide-react";
-import { operationsApi } from "../api/operations";
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { Activity, Bell, BriefcaseBusiness, Check, ExternalLink, Moon, RefreshCw, Save, Sun, UserRound } from "lucide-react";
+import { operationsApi, type BrokerStatus } from "../api/operations";
 import { notificationsApi, type NotificationPreferences } from "../api/notifications";
 import { settingsApi } from "../api/settings";
 import { topologyApi } from "../api/topology";
 import { useAuth } from "../auth/AuthProvider";
 import type { Settings } from "../api/contracts";
-import { useRealtime } from "../hooks/useRealtime";
 import { qk } from "../lib/queryKeys";
 import { ErrorState, Loading } from "./States";
 import { RuntimePolicyPanel } from "../components/topology/RuntimePolicyPanel";
@@ -35,11 +34,10 @@ function CardFeedback({ pending, success, error }: { pending: boolean; success: 
 
 export function SettingsPage() {
   const { user, refresh } = useAuth();
-  const realtime = useRealtime(user);
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: qk.settings, queryFn: settingsApi.get });
   const clusters = useQuery({ queryKey: qk.clusters, queryFn: topologyApi.clusters });
-  const summary = useQuery({ queryKey: ["dashboard-summary"], queryFn: operationsApi.summary });
+  const brokerStatus = useQuery({ queryKey: ["broker-status"], queryFn: () => operationsApi.brokerStatus(), refetchInterval: 30_000, retry: false });
   const preferenceQuery = useQuery({ queryKey: ["notification-preferences"], queryFn: notificationsApi.preferences });
   const [settings, setSettings] = useState<Settings | null>(null);
   const [name, setName] = useState(user?.displayName ?? "");
@@ -64,6 +62,10 @@ export function SettingsPage() {
     onSuccess: value => { setSettings(value); queryClient.setQueryData(qk.settings, value); },
   });
   const preferencesSave = useMutation({ mutationFn: () => notificationsApi.savePreferences(preferences!), onSuccess: setPreferences });
+  const brokerRefresh = useMutation({
+    mutationFn: () => operationsApi.brokerStatus(true),
+    onSuccess: value => queryClient.setQueryData(["broker-status"], value),
+  });
 
   if (query.isError) return <ErrorState retry={() => query.refetch()} />;
   if (query.isLoading || !settings) return <Loading />;
@@ -106,14 +108,7 @@ export function SettingsPage() {
         </form>
       </SettingsCard>
 
-      <SettingsCard icon={<Activity size={20} />} title="Diagnostics" description="Runtime health and system component status.">
-        <button className="settings-refresh" type="button" disabled={summary.isFetching} onClick={() => summary.refetch()}><RefreshCw size={15} /> Refresh</button>
-        <div className="settings-diagnostics">
-          <article><i className={summary.isError ? "bad" : ""} /><div><b>Authenticated API</b><em>{summary.isError ? "Unavailable" : summary.isSuccess ? "Reachable" : "Checking"}</em><span>{summary.isSuccess ? `Snapshot generated ${formatTime(summary.data.generatedAt)}` : "Checking the bounded summary endpoint"}</span></div></article>
-          <article><i className={realtime === "disconnected" ? "bad" : ""} /><div><b>Realtime socket</b><em>{realtime === "connected" ? "Connected" : realtime === "disconnected" ? "Disconnected" : "Connecting"}</em><span>Advisory live refresh</span></div></article>
-        </div>
-        <p className="settings-muted">REST snapshots remain authoritative if realtime updates are unavailable.</p>
-      </SettingsCard>
+      <BrokerStatusCard query={brokerStatus} refreshing={brokerRefresh.isPending} onRefresh={() => brokerRefresh.mutate()} />
 
       <RuntimePolicyPanel />
 
@@ -121,7 +116,7 @@ export function SettingsPage() {
         <form onSubmit={event => submit(event, () => preferencesSave.mutate())}>
           <div className="settings-preferences">
             {([
-              ["succeeded", "Succeeded jobs"], ["failed", "Failed, timed-out, or dead-lettered jobs"],
+              ["succeeded", "Succeeded jobs"], ["failed", "Failed or timed-out jobs"],
               ["retrying", "Retrying jobs"], ["cancelled", "Cancelled jobs"],
               ["administrativeOperations", "Administrative operations"],
             ] as const).map(([key, label]) => <label key={key}><input type="checkbox" checked={preferences[key]} onChange={event => setPreferences({ ...preferences, [key]: event.target.checked })} /><span>{label}</span></label>)}
@@ -131,4 +126,68 @@ export function SettingsPage() {
       </SettingsCard>}
     </div>
   </main>;
+}
+
+function BrokerStatusCard({ query, refreshing, onRefresh }: {
+  query: UseQueryResult<BrokerStatus, Error>;
+  refreshing: boolean;
+  onRefresh: () => void;
+}) {
+  const value = query.data;
+  const unavailable = query.isError || value?.connection === "UNAVAILABLE";
+  const attention = unavailable || value?.health === "ATTENTION_REQUIRED" || value?.health === "STALE";
+  const healthLabel = query.isLoading ? "Checking" : unavailable ? "Unavailable" : value?.health === "HEALTHY" ? "Healthy" : value?.health === "STALE" ? "Stale" : "Attention required";
+  const healthExplanation = brokerHealthExplanation(value, unavailable);
+  const updatedAt = value?.lastSuccessfulAt ?? value?.generatedAt;
+  return <section className="settings-card broker-status-card" aria-labelledby="broker-status-title">
+    <header className="broker-card-header">
+      <span className="settings-card-icon"><Activity size={20} /></span>
+      <div className="broker-heading"><h2 id="broker-status-title">Broker status</h2><p>Solace PubSub+ messaging health for PulseGrid.</p></div>
+      <div className="broker-header-actions">
+        <span className={`broker-health ${attention ? "attention" : ""}`} title={healthExplanation} aria-label={`${healthLabel}. ${healthExplanation}`}>{healthLabel}</span>
+        <button type="button" disabled={refreshing || query.isFetching} onClick={onRefresh}><RefreshCw className={refreshing ? "spin" : ""} size={14} /> Refresh</button>
+        <small>{updatedAt ? `Updated ${formatTime(updatedAt)} · ${relativeAge(updatedAt)}` : "No successful snapshot"}</small>
+      </div>
+    </header>
+    <div className="broker-status-list" aria-live="polite">
+      <BrokerRow label="Broker connection" value={query.isLoading ? "Checking" : unavailable ? "Unavailable" : "Connected"} badge tone={unavailable ? "bad" : "good"} />
+      <BrokerRow label="Message VPN" value={value ? `${value.messageVpn} · ${titleCase(value.vpnState)}` : "—"} />
+      <BrokerRow label="Ingress rate" help="Messages received by the PulseGrid VPN." value={value ? `${value.ingressRate.toFixed(1)} msg/s` : "—"} />
+      <BrokerRow label="Egress rate" help="Messages delivered to consumers." value={value ? `${value.egressRate.toFixed(1)} msg/s` : "—"} />
+      <BrokerRow label="Queued messages" help="Across PulseGrid application queues. This value excludes the broker delivery-incident queue." value={value?.queuedMessages.toLocaleString("en-GB") ?? "—"} />
+      <BrokerRow label="Delivery incidents" help="Messages awaiting investigation." value={value?.deliveryIncidents.toLocaleString("en-GB") ?? "—"} tone={value?.deliveryIncidents ? "bad" : "good"} />
+      <BrokerRow label="Connected consumers" help="Expected PulseGrid consumers are connected." value={value ? `${value.connectedConsumers} / ${value.expectedConsumers}` : "—"} tone={value && value.connectedConsumers < value.expectedConsumers ? "bad" : undefined} />
+      <BrokerRow label="Broker uptime" value={formatUptime(value?.uptimeSeconds)} />
+    </div>
+    <a className="broker-manager-link" href={value?.brokerManagerUrl ?? "http://localhost:8081"} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Open Solace Broker Manager <span>→</span></a>
+  </section>;
+}
+
+function BrokerRow({ label, help, value, badge = false, tone }: { label: string; help?: string; value: string; badge?: boolean; tone?: "good" | "bad" }) {
+  return <div className="broker-status-row"><i className={tone === "bad" ? "bad" : ""} /><b>{label}</b>{help && <span>{help}</span>}<strong className={`${badge ? "broker-value-badge" : ""} ${tone ?? ""}`}>{value}</strong></div>;
+}
+
+function titleCase(value: string) { return value ? value.charAt(0).toUpperCase() + value.slice(1).toLowerCase() : "Unknown"; }
+function relativeAge(value: string) {
+  const seconds = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  return `${Math.floor(seconds / 3600)}h ago`;
+}
+function formatUptime(seconds?: number | null) {
+  if (seconds == null) return "Unavailable";
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return `${days ? `${days}d ` : ""}${hours}h ${minutes}m`;
+}
+
+function brokerHealthExplanation(value: BrokerStatus | undefined, unavailable: boolean) {
+  if (unavailable) return "The latest broker snapshot is unavailable.";
+  if (!value) return "Checking the broker health snapshot.";
+  const reasons: string[] = [];
+  if (value.deliveryIncidents > 0) reasons.push(`${value.deliveryIncidents} ${value.deliveryIncidents === 1 ? "delivery incident requires" : "delivery incidents require"} investigation`);
+  if (value.connectedConsumers < value.expectedConsumers) reasons.push(`${value.expectedConsumers - value.connectedConsumers} expected ${value.expectedConsumers - value.connectedConsumers === 1 ? "consumer is" : "consumers are"} disconnected`);
+  if (value.vpnState.toLowerCase() !== "up") reasons.push(`the ${value.messageVpn} message VPN is ${value.vpnState}`);
+  return reasons.length ? `${reasons.join("; ")}.` : "The broker, message VPN, and expected consumers are healthy.";
 }

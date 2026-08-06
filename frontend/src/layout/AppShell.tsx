@@ -7,17 +7,15 @@ import {
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowRight,
-  BarChart3,
   Bell,
   CheckCheck,
   CirclePlus,
   Database,
-  History,
   LogOut,
   Network,
   Search,
   Server,
+  MessagesSquare,
   Settings,
   Trash2,
   X,
@@ -93,9 +91,8 @@ export function AppShell() {
     { name: "Create Job", path: "/create", icon: CirclePlus },
     { name: "Clusters", path: "/clusters", icon: Server },
     { name: "Workers", path: "/workers", icon: Network },
-    { name: "History", path: "/history", icon: History },
+    { name: "Broker", path: "/broker", icon: MessagesSquare },
     { name: "Settings", path: "/settings", icon: Settings },
-    { name: "Metrics", path: "/metrics", icon: BarChart3 },
   ];
 
   function openSearch() {
@@ -233,9 +230,6 @@ export function AppShell() {
               <dd>{summary.data ? summary.data.totalJobs : "—"}</dd>
             </div>
           </dl>
-          <NavLink to="/metrics">
-            View metrics <ArrowRight size={15} />
-          </NavLink>
         </section>
       </aside>
       <section className="shell-main">

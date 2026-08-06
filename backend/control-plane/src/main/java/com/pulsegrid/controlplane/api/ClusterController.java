@@ -51,7 +51,7 @@ public class ClusterController {
             @org.springframework.web.bind.annotation.RequestParam(defaultValue="10") int size){
         clusterReader.get(clusterId);
         return jobs.listForCluster(p.userId(), clusterId,
-                new JobListQuery(null,List.of(),null,null,null,null,null,page,size,"createdAt,desc")); }
+                new JobListQuery(null,List.of(),null,null,null,null,null,null,page,size,"createdAt,desc")); }
     @GetMapping("/{clusterId}/queue")
     public ClusterQueueService.QueuePage queue(@AuthenticationPrincipal PulseGridPrincipal principal,
             @PathVariable UUID clusterId,

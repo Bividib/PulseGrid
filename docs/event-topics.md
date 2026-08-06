@@ -25,11 +25,11 @@ Both users use the `pulsegrid-app` client profile and ACL profile by default. Lo
 | `q.pulsegrid.worker.eu.worker-eu-c` | exclusive | Commands for EU worker C |
 | `q.pulsegrid.worker.am.worker-am-a` | exclusive | Commands for Americas worker A |
 | `q.pulsegrid.worker.am.worker-am-b` | exclusive | Commands for Americas worker B |
-| `q.pulsegrid.realtime` | non-exclusive | UI projection and realtime events |
 | `q.pulsegrid.metrics` | non-exclusive | All PulseGrid events for metrics/heartbeat processing |
 | `q.pulsegrid.dlq` | non-exclusive | Broker-level dead messages |
 
 Application queues use five delivery attempts and route eligible undeliverable messages to `q.pulsegrid.dlq`.
+Browser realtime updates are projected from durable PostgreSQL `job_events` records and broadcast over WebSockets; they do not use a durable Solace queue.
 
 ## Topic Families
 

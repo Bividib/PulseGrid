@@ -80,15 +80,19 @@ public class ClusterConfigurationService {
                 (rs, row) -> new Activity(rs.getObject("id", UUID.class),
                         rs.getString("activity_type"), rs.getString("description"),
                         rs.getString("actor"), rs.getTimestamp("created_at").toInstant()));
-        int allocatedCpu = workers.stream().mapToInt(WorkerRow::cpu).sum();
-        int allocatedMemory = workers.stream().mapToInt(WorkerRow::memoryMb).sum();
-        int allocatedVram = workers.stream().mapToInt(WorkerRow::vramMb).sum();
+        int allocatedCpu = workers.stream().filter(ClusterConfigurationService::countsTowardCapacity).mapToInt(WorkerRow::cpu).sum();
+        int allocatedMemory = workers.stream().filter(ClusterConfigurationService::countsTowardCapacity).mapToInt(WorkerRow::memoryMb).sum();
+        int allocatedVram = workers.stream().filter(ClusterConfigurationService::countsTowardCapacity).mapToInt(WorkerRow::vramMb).sum();
         return new Configuration(cluster, workers,
                 new Capacity(cluster.cpu(), cluster.memoryMb(), cluster.vramMb(),
                         allocatedCpu, allocatedMemory, allocatedVram,
                         cluster.cpu() - allocatedCpu, cluster.memoryMb() - allocatedMemory,
                         cluster.vramMb() - allocatedVram),
                 activity);
+    }
+
+    static boolean countsTowardCapacity(WorkerRow worker) {
+        return !"KILLED".equalsIgnoreCase(worker.status());
     }
 
     @Transactional

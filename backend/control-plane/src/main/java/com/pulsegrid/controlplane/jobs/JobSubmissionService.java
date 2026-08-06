@@ -181,6 +181,9 @@ public class JobSubmissionService {
         if (query.workerId()!=null) {
             where.append(" AND EXISTS (SELECT 1 FROM job_attempts worker_attempt WHERE worker_attempt.job_id=j.id AND worker_attempt.worker_id=:workerId)");
             params.addValue("workerId", query.workerId());
+        } else if (query.workerName()!=null && !query.workerName().isBlank()) {
+            where.append(" AND EXISTS (SELECT 1 FROM job_attempts worker_attempt JOIN workers matching_worker ON matching_worker.id=worker_attempt.worker_id WHERE worker_attempt.job_id=j.id AND lower(matching_worker.name) LIKE :workerName ESCAPE '\\')");
+            params.addValue("workerName", "%"+escapeLike(query.workerName().toLowerCase(Locale.ROOT))+"%");
         }
         if (query.priority()!=null) { where.append(" AND s.priority=:priority"); params.addValue("priority",query.priority()); }
         if (query.createdFrom()!=null) { where.append(" AND j.created_at>=:createdFrom"); params.addValue("createdFrom",timestamp(query.createdFrom())); }

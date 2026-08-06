@@ -116,7 +116,7 @@ class ReleaseBoundaryPostgresIntegrationTest {
 
         JobSubmissionService service = jobQueryService();
         JobListQuery firstPage = new JobListQuery(
-                null, List.of(), null, null, null, null, null, 0, 10, "createdAt,desc");
+                null, List.of(), null, null, null, null, null, null, 0, 10, "createdAt,desc");
 
         JobPage europe = service.listForCluster(owner, EUROPE_CLUSTER, firstPage);
         JobPage americas = service.listForCluster(owner, AMERICAS_CLUSTER, firstPage);
@@ -128,6 +128,30 @@ class ReleaseBoundaryPostgresIntegrationTest {
         });
         assertThat(americas.items()).extracting(job -> job.id())
                 .containsExactly(preferredEuropePlacedAmericas);
+    }
+
+    @Test
+    void jobListFiltersAcrossAttemptHistoryByWorkerName() {
+        UUID owner = createUser("worker-filter-owner");
+        UUID europeJob = createJob(owner, "europe-worker-job", "eu", EUROPE_CLUSTER,
+                "SUCCEEDED", null);
+        UUID americasJob = createJob(owner, "americas-worker-job", "am", AMERICAS_CLUSTER,
+                "SUCCEEDED", null);
+        jdbc.update("UPDATE job_attempts SET worker_id=? WHERE job_id=?",
+                UUID.fromString("20000000-0000-0000-0000-000000000001"), europeJob);
+        jdbc.update("UPDATE job_attempts SET worker_id=? WHERE job_id=?",
+                UUID.fromString("20000000-0000-0000-0000-000000000004"), americasJob);
+
+        JobSubmissionService service = jobQueryService();
+        JobPage europe = service.list(owner, new JobListQuery(
+                null, List.of(), null, null, "worker-eu", null,
+                null, null, 0, 10, "createdAt,desc"));
+        JobPage missing = service.list(owner, new JobListQuery(
+                null, List.of(), null, null, "KAJHSCF", null,
+                null, null, 0, 10, "createdAt,desc"));
+
+        assertThat(europe.items()).extracting(job -> job.id()).containsExactly(europeJob);
+        assertThat(missing.items()).isEmpty();
     }
 
     @Test
