@@ -131,6 +131,16 @@ class WorkerRegistryTest {
     }
 
     @Test
+    void staleUnhealthyWorkerTransitionsToUnknown() {
+        WorkerRegistry unhealthyRegistry = registry(clock, WorkerStatus.STARTING);
+        unhealthyRegistry.recordHeartbeat(heartbeatWithStatus(1, NOW, "UNHEALTHY", null));
+        clock.advance(Duration.ofSeconds(11));
+
+        assertThat(unhealthyRegistry.markStaleWorkers()).hasSize(1);
+        assertThat(unhealthyRegistry.get(WORKER_ID).status()).isEqualTo(WorkerStatus.UNKNOWN);
+    }
+
+    @Test
     void replacementSessionCanRestartSequenceAfterExistingSessionIsStale() {
         registry.recordHeartbeat(heartbeat(5, NOW, 1));
         UUID replacementSession = UUID.fromString("30000000-0000-0000-0000-000000000002");
@@ -187,6 +197,17 @@ class WorkerRegistryTest {
         assertThat(registry.setRoutingEnabled(WORKER_ID, true).status()).isEqualTo(WorkerStatus.STARTING);
         assertThat(registry.recordHeartbeat(heartbeat(3, NOW.plusSeconds(2), 2)).snapshot().status())
                 .isEqualTo(WorkerStatus.READY);
+    }
+
+    @Test
+    void drainWaitsForLegacyRunningAttemptIdWhenActiveAttemptListIsEmpty() {
+        registry.recordHeartbeat(heartbeat(1, NOW, 1));
+        registry.setRoutingEnabled(WORKER_ID, false);
+
+        WorkerRegistryUpdate update = registry.recordHeartbeat(
+                heartbeatWithStatus(2, NOW.plusSeconds(1), "HEALTHY", "attempt-legacy"));
+
+        assertThat(update.snapshot().status()).isEqualTo(WorkerStatus.DRAINING);
     }
 
     @Test
@@ -286,6 +307,13 @@ class WorkerRegistryTest {
                 Map.of("tier", "small"),
                 observedAt
         );
+    }
+
+    private WorkerHeartbeatEvent heartbeatWithStatus(
+            long sequence, Instant observedAt, String status, String runningAttemptId) {
+        return new WorkerHeartbeatEvent(
+                WORKER_ID, SESSION_ID, "worker-eu-a", "eu", sequence, status,
+                2, 2048, null, 1, 1024, null, runningAttemptId, Map.of(), observedAt);
     }
 
     private static final class MutableClock extends Clock {

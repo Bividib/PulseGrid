@@ -72,6 +72,15 @@ public class LocalTopologyStore {
         save(new LocalTopology(current.clusters(), List.copyOf(workers)));
     }
 
+    public synchronized void removeWorker(UUID workerId) {
+        LocalTopology current = read();
+        var workers = new ArrayList<>(current.workers());
+        if (!workers.removeIf(worker -> worker.id().equals(workerId))) {
+            return;
+        }
+        save(new LocalTopology(current.clusters(), List.copyOf(workers)));
+    }
+
     public synchronized void updateWorker(UUID workerId, java.util.function.UnaryOperator<LocalTopology.WorkerDefinition> update) {
         LocalTopology current = read();
         var workers = new ArrayList<>(current.workers());

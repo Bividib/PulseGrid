@@ -55,8 +55,13 @@ public class DockerJobExecutor implements JobExecutor {
                 .withHostConfig(hostConfig(command))
                 .withLabels(labels(command))
                 .exec();
-        dockerClient.startContainerCmd(container.getId()).exec();
-        startLiveLogCapture(container.getId(), artifactPaths);
+        try {
+            dockerClient.startContainerCmd(container.getId()).exec();
+            startLiveLogCapture(container.getId(), artifactPaths);
+        } catch (RuntimeException exception) {
+            removeContainer(container.getId());
+            throw exception;
+        }
         return new ExecutionHandle(command, container.getId(), artifactPaths, clock.instant());
     }
 
@@ -137,8 +142,12 @@ public class DockerJobExecutor implements JobExecutor {
     }
 
     private void removeContainer(ExecutionHandle handle) {
+        removeContainer(handle.executionId());
+    }
+
+    private void removeContainer(String containerId) {
         try {
-            dockerClient.removeContainerCmd(handle.executionId())
+            dockerClient.removeContainerCmd(containerId)
                     .withForce(true)
                     .withRemoveVolumes(true)
                     .exec();

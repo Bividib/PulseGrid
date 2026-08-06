@@ -70,21 +70,23 @@ public class LocalTopologyBootstrap implements ApplicationRunner {
                     VALUES (:id,:clusterId,:name,:status,:cpu,:memory,:vram,CAST(:tags AS jsonb),:notes,:routing,NULL)
                     ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name,total_cpu=EXCLUDED.total_cpu,
                         total_memory_mb=EXCLUDED.total_memory_mb,total_vram_mb=EXCLUDED.total_vram_mb,
-                        notes=EXCLUDED.notes,routing_enabled=EXCLUDED.routing_enabled,status=EXCLUDED.status,retired_at=NULL
+                        notes=EXCLUDED.notes,routing_enabled=EXCLUDED.routing_enabled,retired_at=NULL
                     """, new MapSqlParameterSource("id", worker.id()).addValue("clusterId", worker.clusterId())
-                    .addValue("name", worker.name()).addValue("status", worker.routingEnabled() ? "STARTING" : "DRAINED")
+                    .addValue("name", worker.name()).addValue("status", worker.routingEnabled() ? "STARTING" : "OFFLINE")
                     .addValue("cpu", worker.cpu()).addValue("memory", worker.memoryMb()).addValue("vram", worker.vramMb())
                     .addValue("tags", "{\"region\":\"" + region + "\"}").addValue("notes", worker.notes())
                     .addValue("routing", worker.routingEnabled()));
             try {
                 registry.get(worker.id());
             } catch (IllegalArgumentException missing) {
+                WorkerStatus persistedStatus = WorkerStatus.valueOf(jdbc.queryForObject(
+                        "SELECT status FROM workers WHERE id=:id",
+                        new MapSqlParameterSource("id", worker.id()), String.class));
                 registry.addConfigured(new ConfiguredWorker(
                         worker.id(), worker.clusterId(), worker.name(), region,
-                        worker.routingEnabled() ? WorkerStatus.STARTING : WorkerStatus.DRAINED,
+                        persistedStatus,
                         worker.cpu(), worker.memoryMb(), worker.vramMb(), Map.of("region", region)));
             }
-            registry.setRoutingEnabled(worker.id(), worker.routingEnabled());
         }
     }
 }

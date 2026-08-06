@@ -127,14 +127,17 @@ public class ClusterConfigurationService {
         }
         UUID workerId = UUID.randomUUID();
         Instant now = clock.instant();
+        WorkerStatus initialStatus = request.startOnSubmit() ? WorkerStatus.STARTING : WorkerStatus.OFFLINE;
+        boolean routingEnabled = request.startOnSubmit();
         try {
             jdbc.update("""
                     INSERT INTO workers(id,cluster_id,name,status,total_cpu,total_memory_mb,total_vram_mb,
                                         tags,notes,routing_enabled,created_at,updated_at)
-                    VALUES (:id,:clusterId,:name,'STARTING',:cpu,:memory,:vram,
-                            CAST(:tags AS jsonb),:notes,TRUE,:now,:now)
+                    VALUES (:id,:clusterId,:name,:status,:cpu,:memory,:vram,
+                            CAST(:tags AS jsonb),:notes,:routing,:now,:now)
                     """, new MapSqlParameterSource()
                     .addValue("id", workerId).addValue("clusterId", clusterId).addValue("name", name)
+                    .addValue("status", initialStatus.name()).addValue("routing", routingEnabled)
                     .addValue("cpu", request.cpu()).addValue("memory", request.memoryMb())
                     .addValue("vram", request.vramMb()).addValue("tags", "{\"region\":\"" + current.cluster().region() + "\"}")
                     .addValue("notes", cleanOptional(request.notes(), 500)).addValue("now", Timestamp.from(now)));
@@ -143,15 +146,33 @@ public class ClusterConfigurationService {
         }
         var definition = new LocalTopology.WorkerDefinition(
                 workerId, clusterId, name, request.cpu(), request.memoryMb(), request.vramMb(),
-                cleanOptional(request.notes(), 500), true, true);
-        topology.addWorker(definition);
-        registry.addConfigured(new ConfiguredWorker(
-                workerId, clusterId, name, current.cluster().region(), WorkerStatus.STARTING,
-                request.cpu(), request.memoryMb(), request.vramMb(),
-                Map.of("region", current.cluster().region())));
-        activity(clusterId, workerId, "WORKER_ADDED", "Worker " + name + " added", requester);
-        messaging.ensureWorker(current.cluster().region(), name);
-        if (request.startOnSubmit()) processes.start(definition, current.cluster().region());
+                cleanOptional(request.notes(), 500), routingEnabled, true);
+        boolean processStarted = false;
+        boolean topologyAdded = false;
+        boolean registryAdded = false;
+        boolean messagingCreated = false;
+        try {
+            messagingCreated = messaging.ensureWorker(current.cluster().region(), name);
+            if (request.startOnSubmit()) {
+                processes.start(definition, current.cluster().region());
+                processStarted = true;
+            }
+            topology.addWorker(definition);
+            topologyAdded = true;
+            registry.addConfigured(new ConfiguredWorker(
+                    workerId, clusterId, name, current.cluster().region(), initialStatus,
+                    request.cpu(), request.memoryMb(), request.vramMb(),
+                    Map.of("region", current.cluster().region())));
+            registryAdded = true;
+            activity(clusterId, workerId, "WORKER_ADDED", "Worker " + name + " added", requester);
+        } catch (RuntimeException exception) {
+            if (processStarted) suppressCleanupFailure(exception, () -> processes.stop(workerId, name));
+            if (registryAdded) suppressCleanupFailure(exception, () -> registry.retire(workerId));
+            if (topologyAdded) suppressCleanupFailure(exception, () -> topology.removeWorker(workerId));
+            if (messagingCreated) suppressCleanupFailure(exception,
+                    () -> messaging.removeWorker(current.cluster().region(), name));
+            throw exception;
+        }
         return get(clusterId);
     }
 
@@ -224,6 +245,13 @@ public class ClusterConfigurationService {
     }
 
     private static int valueOrZero(Integer value) { return value == null ? 0 : value; }
+    private static void suppressCleanupFailure(RuntimeException original, Runnable cleanup) {
+        try {
+            cleanup.run();
+        } catch (RuntimeException cleanupFailure) {
+            original.addSuppressed(cleanupFailure);
+        }
+    }
     private static void requirePositive(int value, String label) {
         if (value <= 0) throw new BadRequestException(label + " must be greater than zero.");
     }

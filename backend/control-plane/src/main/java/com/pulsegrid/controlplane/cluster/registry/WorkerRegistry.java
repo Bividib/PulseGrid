@@ -301,7 +301,8 @@ public class WorkerRegistry {
         if (replacementForRestart) return reportedStatus;
         if (heartbeatFromFencedSession) return WorkerStatus.RESTARTING;
         return switch (current.status()) {
-            case DRAINING -> event.activeAttempts().isEmpty() ? WorkerStatus.DRAINED : WorkerStatus.DRAINING;
+            case DRAINING -> event.activeAttempts().isEmpty() && event.runningAttemptId() == null
+                    ? WorkerStatus.DRAINED : WorkerStatus.DRAINING;
             case DRAINED -> WorkerStatus.DRAINED;
             case RESTART_QUEUED, RESTARTING -> WorkerStatus.RESTARTING;
             case KILLING, KILLED, OFFLINE -> current.status();
@@ -317,8 +318,7 @@ public class WorkerRegistry {
     }
 
     private boolean expectsHeartbeat(WorkerStatus status) {
-        return status != WorkerStatus.UNKNOWN && status != WorkerStatus.UNHEALTHY
-                && status != WorkerStatus.KILLED && status != WorkerStatus.OFFLINE
+        return status != WorkerStatus.UNKNOWN && status != WorkerStatus.KILLED && status != WorkerStatus.OFFLINE
                 && status != WorkerStatus.KILLING;
     }
 

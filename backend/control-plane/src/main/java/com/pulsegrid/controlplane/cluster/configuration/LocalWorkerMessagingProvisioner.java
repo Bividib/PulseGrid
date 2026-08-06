@@ -38,8 +38,8 @@ public class LocalWorkerMessagingProvisioner {
         this.client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     }
 
-    public void ensureWorker(String region, String workerName) {
-        if (!enabled) return;
+    public boolean ensureWorker(String region, String workerName) {
+        if (!enabled) return false;
         String queue = "q.pulsegrid.worker." + region + "." + workerName;
         String queuePath = "/msgVpns/" + vpn + "/queues/" + queue;
         Map<String, Object> queuePayload = Map.ofEntries(
@@ -52,15 +52,25 @@ public class LocalWorkerMessagingProvisioner {
                 Map.entry("redeliveryEnabled", true), Map.entry("respectDmqEligibleEnabled", true),
                 Map.entry("rejectMsgToSenderOnDiscardBehavior", "when-queue-enabled"));
         int status = request("GET", queuePath, null);
+        boolean created = false;
         if (status == 404 || status == 400) {
             requireSuccess(request("POST", "/msgVpns/" + vpn + "/queues", queuePayload),
                     "create command queue for " + workerName);
+            created = true;
         } else {
             requireSuccess(status, "inspect command queue for " + workerName);
         }
         for (String action : new String[]{"run-attempt", "cancel-attempt", "restart"}) {
             ensureSubscription(queue, "pulsegrid/command/worker/" + region + "/" + workerName + "/" + action + "/v1");
         }
+        return created;
+    }
+
+    public void removeWorker(String region, String workerName) {
+        if (!enabled) return;
+        String queue = "q.pulsegrid.worker." + region + "." + workerName;
+        int status = request("DELETE", "/msgVpns/" + vpn + "/queues/" + queue, null);
+        if (status != 404) requireSuccess(status, "remove command queue for " + workerName);
     }
 
     private void ensureSubscription(String queue, String topic) {
