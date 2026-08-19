@@ -132,7 +132,8 @@ public class JdbcRegionalPlacementRepository implements RegionalPlacementReposit
             ));
         }
         if (!Objects.equals(state.workerClusterId(), request.clusterId())
-                || !state.workerStatus().isSchedulable()) {
+                || !state.workerStatus().isSchedulable()
+                || !state.workerRoutingEnabled()) {
             return Optional.of(skipped(
                     RegionalPlacementStatus.WORKER_NOT_AVAILABLE,
                     request,
@@ -167,6 +168,7 @@ public class JdbcRegionalPlacementRepository implements RegionalPlacementReposit
                 resultSet.getInt("assignment_generation"),
                 resultSet.getObject("worker_cluster_id", UUID.class),
                 WorkerStatus.valueOf(resultSet.getString("worker_status")),
+                resultSet.getBoolean("worker_routing_enabled"),
                 resultSet.getInt("worker_total_cpu"),
                 resultSet.getInt("worker_total_memory_mb"),
                 resultSet.getObject("worker_total_vram_mb", Integer.class)
@@ -328,6 +330,7 @@ public class JdbcRegionalPlacementRepository implements RegionalPlacementReposit
             int assignmentGeneration,
             UUID workerClusterId,
             WorkerStatus workerStatus,
+            boolean workerRoutingEnabled,
             int workerTotalCpu,
             int workerTotalMemoryMb,
             Integer workerTotalVramMb

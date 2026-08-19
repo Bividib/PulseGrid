@@ -34,6 +34,8 @@ PulseGrid is a local-first, event-driven distributed research job scheduler. Tre
 
 When reviewing changes, prioritize serious correctness risks before style:
 
+- Consult `docs/review-knowledge-bank.md` for previously encountered failure modes and the invariants established to prevent them.
+
 - Incorrect distributed-state behavior.
 - Lost, duplicated, or silently acknowledged messages.
 - Missing idempotency, fencing, stale-message, retry, or dead-letter handling.

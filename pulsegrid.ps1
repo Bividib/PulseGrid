@@ -208,7 +208,10 @@ function Assert-CleanStartState {
     $running = @()
     foreach ($name in $names) {
         $recordedPid = Get-RecordedPid $name
-        if ($recordedPid -and (Test-PidRunning $recordedPid)) { $running += "$name (PID $recordedPid)" }
+        if ($recordedPid -and (Test-PidRunning $recordedPid) -and
+                (Test-RecordedProcessIdentity -Name $name -ProcessId $recordedPid)) {
+            $running += "$name (PID $recordedPid)"
+        }
     }
     if ($running.Count) {
         throw "PulseGrid already has managed processes running: $($running -join ', '). Use './pulsegrid.ps1 restart' or stop it first."
@@ -224,6 +227,11 @@ function Assert-CleanStartState {
 function Get-PidFile {
     param([string] $Name)
     Join-Path $PidDir "$Name.pid"
+}
+
+function Get-PidStartFile {
+    param([string] $Name)
+    Join-Path $PidDir "$Name.pid.started"
 }
 
 function Get-LogFile {
@@ -275,7 +283,8 @@ function Assert-PortAvailable {
     }
 
     $recordedPid = Get-RecordedPid $ServiceName
-    if ($recordedPid -and $recordedPid -eq $listeningProcessId) {
+    if ($recordedPid -and $recordedPid -eq $listeningProcessId -and
+            (Test-RecordedProcessIdentity -Name $ServiceName -ProcessId $recordedPid)) {
         return
     }
 
@@ -322,6 +331,25 @@ function Get-RecordedPid {
     return [int] $raw
 }
 
+function Test-RecordedProcessIdentity {
+    param(
+        [string] $Name,
+        [int] $ProcessId
+    )
+
+    $startedFile = Get-PidStartFile $Name
+    if (-not (Test-Path -LiteralPath $startedFile)) { return $false }
+    $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if (-not $process) { return $false }
+    try {
+        $expected = [DateTimeOffset]::Parse((Get-Content -LiteralPath $startedFile -Raw).Trim())
+        $actual = [DateTimeOffset]$process.StartTime.ToUniversalTime()
+        return $actual -eq $expected
+    } catch {
+        return $false
+    }
+}
+
 function Stop-ProcessTree {
     param([int] $RootPid)
 
@@ -346,16 +374,19 @@ function Start-ManagedProcess {
     )
 
     $existingPid = Get-RecordedPid $Name
-    if ($existingPid -and (Test-PidRunning $existingPid)) {
+    if ($existingPid -and (Test-PidRunning $existingPid) -and
+            (Test-RecordedProcessIdentity -Name $Name -ProcessId $existingPid)) {
         Write-Host "$Name is already running with PID $existingPid"
         return
     }
 
     $pidFile = Get-PidFile $Name
+    $pidStartFile = Get-PidStartFile $Name
     $stdout = Get-LogFile $Name "out"
     $stderr = Get-LogFile $Name "err"
 
     Remove-Item -LiteralPath $pidFile -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $pidStartFile -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $stdout, $stderr -ErrorAction SilentlyContinue
 
     $previousEnvironment = @{}
@@ -381,6 +412,7 @@ function Start-ManagedProcess {
     }
 
     Set-Content -LiteralPath $pidFile -Value $process.Id
+    Set-Content -LiteralPath $pidStartFile -Value $process.StartTime.ToUniversalTime().ToString("o")
     $script:StartedThisRun.Add($Name)
     Write-Host "Started $Name with PID $($process.Id)"
 }
@@ -394,7 +426,8 @@ function Wait-ForManagedProcess {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     do {
         $processId = Get-RecordedPid $Name
-        if (-not $processId -or -not (Test-PidRunning $processId)) {
+        if (-not $processId -or -not (Test-PidRunning $processId) -or
+                -not (Test-RecordedProcessIdentity -Name $Name -ProcessId $processId)) {
             $stderr = Get-LogFile $Name "err"
             $details = if (Test-Path -LiteralPath $stderr) { (Get-Content -LiteralPath $stderr -Tail 40) -join [Environment]::NewLine } else { "No stderr log was produced." }
             throw "$Name exited during startup.`n$details"
@@ -408,7 +441,8 @@ function Wait-ForManagedProcess {
 function Assert-AllStartedProcessesRunning {
     foreach ($name in $script:StartedThisRun) {
         $processId = Get-RecordedPid $name
-        if (-not $processId -or -not (Test-PidRunning $processId)) {
+        if (-not $processId -or -not (Test-PidRunning $processId) -or
+                -not (Test-RecordedProcessIdentity -Name $name -ProcessId $processId)) {
             $stderr = Get-LogFile $name "err"
             $details = if (Test-Path -LiteralPath $stderr) { (Get-Content -LiteralPath $stderr -Tail 40) -join [Environment]::NewLine } else { "No stderr log was produced." }
             throw "$name did not survive the complete startup sequence.`n$details"
@@ -440,15 +474,20 @@ function Stop-ManagedProcess {
 
     $recordedPid = Get-RecordedPid $Name
     $pidFile = Get-PidFile $Name
+    $pidStartFile = Get-PidStartFile $Name
 
-    if ($recordedPid -and (Test-PidRunning $recordedPid)) {
+    if ($recordedPid -and (Test-PidRunning $recordedPid) -and
+            (Test-RecordedProcessIdentity -Name $Name -ProcessId $recordedPid)) {
         Stop-ProcessTree -RootPid $recordedPid
         Write-Host "Stopped $Name"
+    } elseif ($recordedPid -and (Test-PidRunning $recordedPid)) {
+        Write-Warning "Ignored stale PID record for $Name because PID $recordedPid belongs to a different process instance."
     } else {
         Write-Host "$Name was not running"
     }
 
     Remove-Item -LiteralPath $pidFile -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $pidStartFile -ErrorAction SilentlyContinue
 }
 
 function Wait-ForPostgres {
@@ -722,7 +761,8 @@ function Show-Status {
     $names = @("control-plane", "frontend") + ($Workers | ForEach-Object { $_.Name })
     foreach ($name in $names) {
         $recordedPid = Get-RecordedPid $name
-        if ($recordedPid -and (Test-PidRunning $recordedPid)) {
+        if ($recordedPid -and (Test-PidRunning $recordedPid) -and
+                (Test-RecordedProcessIdentity -Name $name -ProcessId $recordedPid)) {
             Write-Host ("{0,-16} running  PID {1}" -f $name, $recordedPid)
         } else {
             Write-Host ("{0,-16} stopped" -f $name)

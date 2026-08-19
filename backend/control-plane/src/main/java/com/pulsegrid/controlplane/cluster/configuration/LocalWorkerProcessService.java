@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.Map;
 import java.util.List;
 import java.util.ArrayList;
@@ -62,7 +63,10 @@ public class LocalWorkerProcessService {
             builder.redirectError(runtimeDirectory.resolve("logs").resolve(worker.name() + ".err.log").toFile());
             process = builder.start();
             launched.put(worker.id(), process);
-            Files.writeString(runtimeDirectory.resolve("pids").resolve(worker.name() + ".pid"), String.valueOf(process.pid()));
+            Instant startedAt = process.info().startInstant()
+                    .orElseThrow(() -> new IOException("The worker process start time is unavailable."));
+            Files.writeString(pidFile(worker.name()), String.valueOf(process.pid()));
+            Files.writeString(identityFile(worker.name()), startedAt.toString());
             Process started = process;
             started.onExit().thenAccept(exited -> handleExit(worker, region, exited));
         } catch (IOException exception) {
@@ -71,7 +75,7 @@ public class LocalWorkerProcessService {
                 terminateTree(process.toHandle());
             }
             try {
-                Files.deleteIfExists(runtimeDirectory.resolve("pids").resolve(worker.name() + ".pid"));
+                deleteProcessIdentity(worker.name());
             } catch (IOException cleanupFailure) {
                 exception.addSuppressed(cleanupFailure);
             }
@@ -87,7 +91,7 @@ public class LocalWorkerProcessService {
         }
         launched.remove(worker.id(), exited);
         try {
-            Files.deleteIfExists(runtimeDirectory.resolve("pids").resolve(worker.name() + ".pid"));
+            deleteProcessIdentity(worker.name());
         } catch (IOException ignored) {
             // Process liveness is authoritative; a stale pid file is ignored by isRunning.
         }
@@ -105,11 +109,12 @@ public class LocalWorkerProcessService {
     public synchronized boolean isRunning(UUID workerId, String workerName) {
         Process process = launched.get(workerId);
         if (process != null) return process.isAlive();
-        Path pidFile = runtimeDirectory.resolve("pids").resolve(workerName + ".pid");
+        Path pidFile = pidFile(workerName);
         try {
             if (!Files.exists(pidFile)) return false;
             long pid = Long.parseLong(Files.readString(pidFile).trim());
-            return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+            return ProcessHandle.of(pid).filter(ProcessHandle::isAlive)
+                    .filter(handle -> identityMatches(handle, workerName)).isPresent();
         } catch (IOException | NumberFormatException ignored) {
             return false;
         }
@@ -125,11 +130,13 @@ public class LocalWorkerProcessService {
     private void stopProcess(UUID workerId, String workerName, boolean deleteLogs) {
         Process process = launched.remove(workerId);
         if (process == null) {
-            Path pidFile = runtimeDirectory.resolve("pids").resolve(workerName + ".pid");
+            Path pidFile = pidFile(workerName);
             try {
                 if (Files.exists(pidFile)) {
                     long pid = Long.parseLong(Files.readString(pidFile).trim());
-                    ProcessHandle.of(pid).ifPresent(this::terminateTree);
+                    ProcessHandle.of(pid).filter(ProcessHandle::isAlive)
+                            .filter(handle -> identityMatches(handle, workerName))
+                            .ifPresent(this::terminateTree);
                 }
             } catch (IOException | NumberFormatException ignored) {
                 // A stale pid file is cleaned below.
@@ -138,7 +145,7 @@ public class LocalWorkerProcessService {
             terminateTree(process.toHandle());
         }
         try {
-            Files.deleteIfExists(runtimeDirectory.resolve("pids").resolve(workerName + ".pid"));
+            deleteProcessIdentity(workerName);
             if (deleteLogs) {
                 Files.deleteIfExists(runtimeDirectory.resolve("logs").resolve(workerName + ".out.log"));
                 Files.deleteIfExists(runtimeDirectory.resolve("logs").resolve(workerName + ".err.log"));
@@ -175,6 +182,29 @@ public class LocalWorkerProcessService {
         } catch (IOException ignored) {
             return List.of();
         }
+    }
+
+    private Path pidFile(String workerName) {
+        return runtimeDirectory.resolve("pids").resolve(workerName + ".pid");
+    }
+
+    private Path identityFile(String workerName) {
+        return runtimeDirectory.resolve("pids").resolve(workerName + ".pid.started");
+    }
+
+    private boolean identityMatches(ProcessHandle handle, String workerName) {
+        try {
+            if (!Files.isRegularFile(identityFile(workerName))) return false;
+            Instant expected = Instant.parse(Files.readString(identityFile(workerName)).trim());
+            return handle.info().startInstant().map(expected::equals).orElse(false);
+        } catch (IOException | RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private void deleteProcessIdentity(String workerName) throws IOException {
+        Files.deleteIfExists(pidFile(workerName));
+        Files.deleteIfExists(identityFile(workerName));
     }
 
     private void terminateTree(ProcessHandle root) {

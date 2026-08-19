@@ -119,6 +119,10 @@ public class ClusterConfigurationService {
         requirePositive(request.cpu(), "CPU");
         requirePositive(request.memoryMb(), "RAM");
         if (request.vramMb() < 0) throw new BadRequestException("VRAM cannot be negative.");
+        List<UUID> lockedCluster = jdbc.query("SELECT id FROM clusters WHERE id=:id FOR UPDATE",
+                new MapSqlParameterSource("id", clusterId),
+                (resultSet, rowNumber) -> resultSet.getObject("id", UUID.class));
+        if (lockedCluster.isEmpty()) throw new NoSuchElementException("Cluster was not found.");
         Configuration current = get(clusterId);
         if (request.cpu() > current.capacity().remainingCpu()
                 || request.memoryMb() > current.capacity().remainingMemoryMb()

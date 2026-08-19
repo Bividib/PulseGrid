@@ -57,6 +57,8 @@ export function ClusterMetricsTab({ cluster }: { cluster: Cluster }) {
     refetchInterval: customDate ? false : 15_000,
   });
   const selected = metrics.find((item) => item.key === metric)!;
+  const changePercent = performance.data?.changePercent ?? 0;
+  const changeImproved = metric === "throughput" ? changePercent >= 0 : changePercent <= 0;
   const summaryValues: Record<string, number> = performance.data
     ? {
         average_wait_time: performance.data.summary.averageWaitSeconds,
@@ -168,7 +170,7 @@ export function ClusterMetricsTab({ cluster }: { cluster: Cluster }) {
             <footer className="metric-highlights">
               <div><i><TrendingUp size={22} /></i><span><small>Peak</small><b>{selected.format(performance.data?.peak ?? 0)}</b><span>Selected period</span></span></div>
               <div><i><Clock3 size={22} /></i><span><small>Latest</small><b>{selected.format(performance.data?.latest ?? 0)}</b><span>Most recent bucket</span></span></div>
-              <div><i>{(performance.data?.changePercent ?? 0) <= 0 ? <TrendingDown size={22} /> : <TrendingUp size={22} />}</i><span><small>Change vs previous period</small><b className={(performance.data?.changePercent ?? 0) <= 0 ? "improved" : "regressed"}>{(performance.data?.changePercent ?? 0).toFixed(1)}%</b><span>Comparable prior window</span></span></div>
+              <div><i>{changePercent <= 0 ? <TrendingDown size={22} /> : <TrendingUp size={22} />}</i><span><small>Change vs previous period</small><b className={changeImproved ? "improved" : "regressed"}>{changePercent.toFixed(1)}%</b><span>Comparable prior window</span></span></div>
             </footer>
           </article>
         </>

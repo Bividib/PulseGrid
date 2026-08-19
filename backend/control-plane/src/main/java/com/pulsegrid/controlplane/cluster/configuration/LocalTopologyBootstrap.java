@@ -5,6 +5,7 @@ import com.pulsegrid.controlplane.cluster.registry.ConfiguredWorker;
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistry;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -15,6 +16,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Component
+@ConditionalOnProperty(prefix = "pulsegrid.local-topology", name = "runtime-management-enabled", havingValue = "true")
 public class LocalTopologyBootstrap implements ApplicationRunner {
     private final LocalTopologyStore topologyStore;
     private final NamedParameterJdbcTemplate jdbc;
@@ -66,20 +68,35 @@ public class LocalTopologyBootstrap implements ApplicationRunner {
                 messaging.ensureWorker(region, worker.name());
             }
             boolean routingEnabled = worker.active() && worker.routingEnabled();
+            String configuredStatus = !worker.active() ? "OFFLINE" : routingEnabled ? "STARTING" : "DRAINING";
             int changed = jdbc.update("""
                     INSERT INTO workers(id,cluster_id,name,status,total_cpu,total_memory_mb,total_vram_mb,tags,
                                         notes,routing_enabled,retired_at)
                     VALUES (:id,:clusterId,:name,:status,:cpu,:memory,:vram,CAST(:tags AS jsonb),:notes,:routing,NULL)
                     ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name,total_cpu=EXCLUDED.total_cpu,
                         total_memory_mb=EXCLUDED.total_memory_mb,total_vram_mb=EXCLUDED.total_vram_mb,
-                        notes=EXCLUDED.notes,routing_enabled=EXCLUDED.routing_enabled,retired_at=NULL
+                        notes=EXCLUDED.notes,routing_enabled=EXCLUDED.routing_enabled,retired_at=NULL,
+                        status=CASE
+                            WHEN NOT :active AND workers.status = 'KILLED' THEN workers.status
+                            WHEN NOT :active THEN 'OFFLINE'
+                            WHEN NOT EXCLUDED.routing_enabled
+                              AND workers.status IN ('READY','HEALTHY','STARTING') THEN 'DRAINING'
+                            ELSE workers.status
+                        END
                     """, new MapSqlParameterSource("id", worker.id()).addValue("clusterId", worker.clusterId())
-                    .addValue("name", worker.name()).addValue("status", routingEnabled ? "STARTING" : "OFFLINE")
+                    .addValue("name", worker.name()).addValue("status", configuredStatus)
                     .addValue("cpu", worker.cpu()).addValue("memory", worker.memoryMb()).addValue("vram", worker.vramMb())
                     .addValue("tags", "{\"region\":\"" + region + "\"}").addValue("notes", worker.notes())
-                    .addValue("routing", routingEnabled));
+                    .addValue("routing", routingEnabled).addValue("active", worker.active()));
             try {
-                registry.get(worker.id());
+                var registered = registry.get(worker.id());
+                if (!worker.active() && registered.status() != WorkerStatus.OFFLINE
+                        && registered.status() != WorkerStatus.KILLED) {
+                    registry.markOffline(worker.id());
+                } else if (!routingEnabled && (registered.status().isSchedulable()
+                        || registered.status() == WorkerStatus.STARTING)) {
+                    registry.setRoutingEnabled(worker.id(), false);
+                }
             } catch (IllegalArgumentException missing) {
                 WorkerStatus persistedStatus = WorkerStatus.valueOf(jdbc.queryForObject(
                         "SELECT status FROM workers WHERE id=:id",

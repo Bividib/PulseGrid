@@ -3,6 +3,7 @@ package com.pulsegrid.controlplane.cluster.configuration;
 import com.pulsegrid.common.domain.WorkerStatus;
 import com.pulsegrid.controlplane.cluster.registry.ConfiguredWorker;
 import com.pulsegrid.controlplane.cluster.registry.WorkerRegistry;
+import com.pulsegrid.controlplane.cluster.registry.WorkerSnapshot;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.boot.ApplicationArguments;
@@ -77,6 +78,64 @@ class LocalTopologyBootstrapTest {
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(jdbc, times(2)).update(sql.capture(), any(MapSqlParameterSource.class));
         assertThat(sql.getAllValues().stream().filter(value -> value.contains("ON CONFLICT")).findFirst())
-                .hasValueSatisfying(value -> assertThat(value).doesNotContain("status=EXCLUDED.status"));
+                .hasValueSatisfying(value -> assertThat(value)
+                        .doesNotContain("status=EXCLUDED.status")
+                        .contains("workers.status = 'KILLED'"));
+    }
+
+    @Test
+    void activeWorkerWithRoutingDisabledIsMadeNonSchedulable() {
+        UUID clusterId = UUID.randomUUID();
+        UUID workerId = UUID.randomUUID();
+        LocalTopology topology = new LocalTopology(
+                List.of(new LocalTopology.ClusterDefinition(clusterId, "Americas", "am", "", 4, 4096, 0)),
+                List.of(new LocalTopology.WorkerDefinition(
+                        workerId, clusterId, "worker-am-b", 2, 2048, 0, "", false, true)));
+        LocalTopologyStore store = mock(LocalTopologyStore.class);
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        WorkerRegistry registry = mock(WorkerRegistry.class);
+        LocalWorkerMessagingProvisioner messaging = mock(LocalWorkerMessagingProvisioner.class);
+        WorkerSnapshot registered = mock(WorkerSnapshot.class);
+        when(registered.status()).thenReturn(WorkerStatus.READY);
+        when(store.read()).thenReturn(topology);
+        when(jdbc.update(anyString(), any(MapSqlParameterSource.class))).thenReturn(0, 1);
+        when(registry.get(workerId)).thenReturn(registered);
+
+        new LocalTopologyBootstrap(store, jdbc, registry, messaging).run(mock(ApplicationArguments.class));
+
+        verify(registry).setRoutingEnabled(workerId, false);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, times(2)).update(sql.capture(), any(MapSqlParameterSource.class));
+        assertThat(sql.getAllValues().stream().filter(value -> value.contains("ON CONFLICT")).findFirst())
+                .hasValueSatisfying(value -> assertThat(value)
+                        .contains("WHEN NOT EXCLUDED.routing_enabled")
+                        .contains("THEN 'DRAINING'"));
+    }
+
+    @Test
+    void inactiveWorkerIsMadeOfflineEvenWhenPreviouslyReady() {
+        UUID clusterId = UUID.randomUUID();
+        UUID workerId = UUID.randomUUID();
+        LocalTopology topology = new LocalTopology(
+                List.of(new LocalTopology.ClusterDefinition(clusterId, "Americas", "am", "", 4, 4096, 0)),
+                List.of(new LocalTopology.WorkerDefinition(
+                        workerId, clusterId, "worker-am-b", 2, 2048, 0, "", false, false)));
+        LocalTopologyStore store = mock(LocalTopologyStore.class);
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        WorkerRegistry registry = mock(WorkerRegistry.class);
+        LocalWorkerMessagingProvisioner messaging = mock(LocalWorkerMessagingProvisioner.class);
+        WorkerSnapshot registered = mock(WorkerSnapshot.class);
+        when(registered.status()).thenReturn(WorkerStatus.READY);
+        when(store.read()).thenReturn(topology);
+        when(jdbc.update(anyString(), any(MapSqlParameterSource.class))).thenReturn(0, 1);
+        when(registry.get(workerId)).thenReturn(registered);
+
+        new LocalTopologyBootstrap(store, jdbc, registry, messaging).run(mock(ApplicationArguments.class));
+
+        verify(registry).markOffline(workerId);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, times(2)).update(sql.capture(), any(MapSqlParameterSource.class));
+        assertThat(sql.getAllValues().stream().filter(value -> value.contains("ON CONFLICT")).findFirst())
+                .hasValueSatisfying(value -> assertThat(value).contains("WHEN NOT :active THEN 'OFFLINE'"));
     }
 }
