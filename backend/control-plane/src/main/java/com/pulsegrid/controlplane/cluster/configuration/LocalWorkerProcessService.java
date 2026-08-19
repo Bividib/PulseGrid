@@ -39,6 +39,7 @@ public class LocalWorkerProcessService {
     }
 
     private void launch(LocalTopology.WorkerDefinition worker, String region) {
+        Process process = null;
         try {
             Files.createDirectories(runtimeDirectory.resolve("pids"));
             Files.createDirectories(runtimeDirectory.resolve("logs"));
@@ -59,11 +60,21 @@ public class LocalWorkerProcessService {
             environment.put("PULSEGRID_WORKER_ARTIFACT_ROOT", artifactRoot);
             builder.redirectOutput(runtimeDirectory.resolve("logs").resolve(worker.name() + ".out.log").toFile());
             builder.redirectError(runtimeDirectory.resolve("logs").resolve(worker.name() + ".err.log").toFile());
-            Process process = builder.start();
+            process = builder.start();
             launched.put(worker.id(), process);
             Files.writeString(runtimeDirectory.resolve("pids").resolve(worker.name() + ".pid"), String.valueOf(process.pid()));
-            process.onExit().thenAccept(exited -> handleExit(worker, region, exited));
+            Process started = process;
+            started.onExit().thenAccept(exited -> handleExit(worker, region, exited));
         } catch (IOException exception) {
+            if (process != null) {
+                launched.remove(worker.id(), process);
+                terminateTree(process.toHandle());
+            }
+            try {
+                Files.deleteIfExists(runtimeDirectory.resolve("pids").resolve(worker.name() + ".pid"));
+            } catch (IOException cleanupFailure) {
+                exception.addSuppressed(cleanupFailure);
+            }
             throw new IllegalStateException("Could not start worker " + worker.name() + ".", exception);
         }
     }

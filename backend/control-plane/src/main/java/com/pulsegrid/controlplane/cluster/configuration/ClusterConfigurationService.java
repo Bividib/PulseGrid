@@ -146,7 +146,7 @@ public class ClusterConfigurationService {
         }
         var definition = new LocalTopology.WorkerDefinition(
                 workerId, clusterId, name, request.cpu(), request.memoryMb(), request.vramMb(),
-                cleanOptional(request.notes(), 500), routingEnabled, true);
+                cleanOptional(request.notes(), 500), routingEnabled, request.startOnSubmit());
         boolean processStarted = false;
         boolean topologyAdded = false;
         boolean registryAdded = false;

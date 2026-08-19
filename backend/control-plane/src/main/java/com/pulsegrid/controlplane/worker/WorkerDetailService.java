@@ -121,18 +121,20 @@ public class WorkerDetailService {
                 .filter(value -> value.id().equals(workerId)).findFirst()
                 .orElseThrow(() -> new NoSuchElementException("Worker is missing from the local topology."));
         Instant now = clock.instant();
-        registry.markStarting(workerId);
-        jdbc.update("UPDATE workers SET status='STARTING',routing_enabled=TRUE,last_status_change_at=:now,updated_at=:now WHERE id=:id",
-                new MapSqlParameterSource("id", workerId).addValue("now", Timestamp.from(now)));
-        topology.updateWorker(workerId, current -> new LocalTopology.WorkerDefinition(
-                current.id(), current.clusterId(), current.name(), current.cpu(), current.memoryMb(), current.vramMb(),
-                current.notes(), true, true));
         try {
+            registry.markStarting(workerId);
+            jdbc.update("UPDATE workers SET status='STARTING',routing_enabled=TRUE,last_status_change_at=:now,updated_at=:now WHERE id=:id",
+                    new MapSqlParameterSource("id", workerId).addValue("now", Timestamp.from(now)));
+            topology.updateWorker(workerId, current -> new LocalTopology.WorkerDefinition(
+                    current.id(), current.clusterId(), current.name(), current.cpu(), current.memoryMb(), current.vramMb(),
+                    current.notes(), true, true));
             processes.start(definition, worker.region());
         } catch (RuntimeException failure) {
-            registry.markOffline(workerId);
-            jdbc.update("UPDATE workers SET status='OFFLINE',routing_enabled=FALSE,updated_at=:now WHERE id=:id",
-                    new MapSqlParameterSource("id", workerId).addValue("now", Timestamp.from(clock.instant())));
+            suppressFailure(failure, () -> topology.updateWorker(workerId, ignored -> definition));
+            suppressFailure(failure, () -> registry.markOffline(workerId));
+            suppressFailure(failure, () -> jdbc.update(
+                    "UPDATE workers SET status='OFFLINE',routing_enabled=FALSE,last_status_change_at=:now,updated_at=:now WHERE id=:id",
+                    new MapSqlParameterSource("id", workerId).addValue("now", Timestamp.from(clock.instant()))));
             throw failure;
         }
         activity(worker.clusterId(), workerId, "WORKER_STARTING", "Worker process launch requested", requester);
@@ -266,6 +268,14 @@ public class WorkerDetailService {
 
     private static Instant instant(Timestamp value) {
         return value == null ? null : value.toInstant();
+    }
+
+    private static void suppressFailure(RuntimeException original, Runnable compensation) {
+        try {
+            compensation.run();
+        } catch (RuntimeException compensationFailure) {
+            original.addSuppressed(compensationFailure);
+        }
     }
 
     public record Detail(WorkerView worker, String clusterName, String displayLabel, String notes,

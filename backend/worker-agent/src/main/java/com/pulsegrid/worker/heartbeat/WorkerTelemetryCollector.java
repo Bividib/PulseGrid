@@ -12,12 +12,19 @@ import org.springframework.stereotype.Component;
 
 import java.net.InetAddress;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 @Component
 public class WorkerTelemetryCollector {
+    private static final long SNAPSHOT_TIMEOUT_MILLIS = 1500;
     private final WorkerRunCommandService executions;
     private final DockerClient docker;
     private final WorkerSystemInformation systemInformation;
@@ -36,9 +43,7 @@ public class WorkerTelemetryCollector {
                 .toList();
         double cpu = 0;
         long memoryBytes = 0;
-        for (WorkerActiveAttempt attempt : attempts) {
-            if (attempt.executionId() == null) continue;
-            ContainerUsage usage = containerUsage(attempt.executionId());
+        for (ContainerUsage usage : containerUsages(attempts)) {
             cpu += usage.cpuPercent();
             memoryBytes += usage.memoryBytes();
         }
@@ -47,6 +52,44 @@ public class WorkerTelemetryCollector {
         int allocatedVram = attempts.stream().mapToInt(value -> value.requestedVramMb() == null ? 0 : value.requestedVramMb()).sum();
         return new Snapshot(attempts, allocatedCpu, allocatedMemory, allocatedVram,
                 Math.max(0, cpu), Math.max(0, memoryBytes / (1024L * 1024L)), systemInformation);
+    }
+
+    private List<ContainerUsage> containerUsages(List<WorkerActiveAttempt> attempts) {
+        List<String> containerIds = attempts.stream()
+                .map(WorkerActiveAttempt::executionId)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        if (containerIds.isEmpty()) return List.of();
+
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        try {
+            List<Future<ContainerUsage>> futures = containerIds.stream()
+                    .map(containerId -> executor.submit(() -> containerUsage(containerId)))
+                    .toList();
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SNAPSHOT_TIMEOUT_MILLIS);
+            List<ContainerUsage> usages = new ArrayList<>(futures.size());
+            for (Future<ContainerUsage> future : futures) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    future.cancel(true);
+                    usages.add(ContainerUsage.EMPTY);
+                    continue;
+                }
+                try {
+                    usages.add(future.get(remaining, TimeUnit.NANOSECONDS));
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    future.cancel(true);
+                    usages.add(ContainerUsage.EMPTY);
+                } catch (ExecutionException | TimeoutException exception) {
+                    future.cancel(true);
+                    usages.add(ContainerUsage.EMPTY);
+                }
+            }
+            return usages;
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private ContainerUsage containerUsage(String containerId) {
@@ -58,7 +101,7 @@ public class WorkerTelemetryCollector {
             }
         }) {
             docker.statsCmd(containerId).withNoStream(true).exec(callback);
-            callback.awaitCompletion(1500, TimeUnit.MILLISECONDS);
+            callback.awaitCompletion(SNAPSHOT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
         } catch (Exception ignored) {
             return ContainerUsage.EMPTY;
         }
