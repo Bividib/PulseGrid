@@ -138,4 +138,33 @@ class LocalTopologyBootstrapTest {
         assertThat(sql.getAllValues().stream().filter(value -> value.contains("ON CONFLICT")).findFirst())
                 .hasValueSatisfying(value -> assertThat(value).contains("WHEN NOT :active THEN 'OFFLINE'"));
     }
+
+    @Test
+    void retiredWorkerInStaleTopologyRemainsRetiredAndUnregistered() {
+        UUID clusterId = UUID.randomUUID();
+        UUID workerId = UUID.randomUUID();
+        LocalTopology topology = new LocalTopology(
+                List.of(new LocalTopology.ClusterDefinition(clusterId, "Americas", "am", "", 4, 4096, 0)),
+                List.of(new LocalTopology.WorkerDefinition(
+                        workerId, clusterId, "worker-am-retired", 2, 2048, 0, "", true, true)));
+        LocalTopologyStore store = mock(LocalTopologyStore.class);
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        WorkerRegistry registry = mock(WorkerRegistry.class);
+        LocalWorkerMessagingProvisioner messaging = mock(LocalWorkerMessagingProvisioner.class);
+        when(store.read()).thenReturn(topology);
+        when(jdbc.update(anyString(), any(MapSqlParameterSource.class))).thenReturn(0, 1);
+        when(registry.get(workerId)).thenThrow(new IllegalArgumentException("missing"));
+        when(jdbc.queryForObject(anyString(), any(MapSqlParameterSource.class), eq(Boolean.class)))
+                .thenReturn(true);
+
+        new LocalTopologyBootstrap(store, jdbc, registry, messaging).run(mock(ApplicationArguments.class));
+
+        verify(registry, never()).addConfigured(any(ConfiguredWorker.class));
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, times(2)).update(sql.capture(), any(MapSqlParameterSource.class));
+        assertThat(sql.getAllValues().stream().filter(value -> value.contains("ON CONFLICT")).findFirst())
+                .hasValueSatisfying(value -> assertThat(value)
+                        .contains("retired_at=workers.retired_at")
+                        .contains("WHEN workers.retired_at IS NOT NULL THEN workers.status"));
+    }
 }

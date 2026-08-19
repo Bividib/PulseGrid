@@ -62,9 +62,10 @@ public class MetricSampleService {
             insert("worker", worker.workerId(), "cpu_physical_percent", worker.physicalCpuPercent(), now);
             insert("worker", worker.workerId(), "memory_physical_mb", worker.physicalMemoryUsedMb(), now);
             insert("worker", worker.workerId(), "running_attempts", worker.activeAttempts().size(), now);
-            double age = worker.receivedAt() == null ? 0
-                    : Math.max(0, Duration.between(worker.receivedAt(), now).toMillis() / 1000.0);
-            insert("worker", worker.workerId(), "heartbeat_age_seconds", age, now);
+            if (worker.receivedAt() != null) {
+                double age = Math.max(0, Duration.between(worker.receivedAt(), now).toMillis() / 1000.0);
+                insert("worker", worker.workerId(), "heartbeat_age_seconds", age, now);
+            }
         });
     }
 

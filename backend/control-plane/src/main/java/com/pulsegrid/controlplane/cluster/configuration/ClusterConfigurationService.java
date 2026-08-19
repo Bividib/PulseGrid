@@ -10,6 +10,10 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -21,6 +25,7 @@ import java.util.UUID;
 
 @Service
 public class ClusterConfigurationService {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ClusterConfigurationService.class);
     private final NamedParameterJdbcTemplate jdbc;
     private final WorkerRegistry registry;
     private final LocalTopologyStore topology;
@@ -216,26 +221,68 @@ public class ClusterConfigurationService {
     @Transactional
     public Configuration removeWorker(UUID requester, UUID clusterId, UUID workerId) {
         WorkerIdentity worker = requireWorker(clusterId, workerId);
-        registry.retire(workerId);
-        processes.stop(workerId, worker.name());
         Instant now = clock.instant();
+        int fenced = jdbc.update("""
+                UPDATE workers SET routing_enabled=FALSE,status='KILLING',updated_at=:now
+                WHERE id=:id AND retired_at IS NULL
+                """, new MapSqlParameterSource("id", workerId).addValue("now", Timestamp.from(now)));
+        if (fenced == 0) {
+            throw new NoSuchElementException("Worker was not found in this cluster.");
+        }
+        Integer activeAttempts = jdbc.queryForObject("""
+                SELECT count(*) FROM job_attempts
+                WHERE worker_id=:id AND status IN ('ASSIGNED','STARTING','RUNNING')
+                """, new MapSqlParameterSource("id", workerId), Integer.class);
+        if (activeAttempts != null && activeAttempts > 0) {
+            throw new BadRequestException("Drain the worker and wait for its active job to finish before deleting it.");
+        }
         jdbc.update("""
                 UPDATE workers SET retired_at=:now,routing_enabled=FALSE,status='KILLED',updated_at=:now WHERE id=:id
                 """, new MapSqlParameterSource("id", workerId).addValue("now", Timestamp.from(now)));
-        topology.updateWorker(workerId, value -> new LocalTopology.WorkerDefinition(
-                value.id(), value.clusterId(), value.name(), value.cpu(), value.memoryMb(), value.vramMb(),
-                value.notes(), false, false));
         activity(clusterId, workerId, "WORKER_REMOVED", "Worker " + worker.name() + " removed", requester);
-        return get(clusterId);
+        Configuration result = get(clusterId);
+        afterCommit(() -> cleanupRetiredWorker(workerId, worker));
+        return result;
     }
 
     private WorkerIdentity requireWorker(UUID clusterId, UUID workerId) {
         return jdbc.query("""
-                SELECT id,name FROM workers WHERE id=:id AND cluster_id=:clusterId AND retired_at IS NULL
+                SELECT w.id,w.name,c.region FROM workers w
+                JOIN clusters c ON c.id=w.cluster_id
+                WHERE w.id=:id AND w.cluster_id=:clusterId AND w.retired_at IS NULL
                 """, new MapSqlParameterSource("id", workerId).addValue("clusterId", clusterId), rs -> {
             if (!rs.next()) throw new NoSuchElementException("Worker was not found in this cluster.");
-            return new WorkerIdentity(rs.getObject("id", UUID.class), rs.getString("name"));
+            return new WorkerIdentity(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("region"));
         });
+    }
+
+    private void afterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
+    }
+
+    private void cleanupRetiredWorker(UUID workerId, WorkerIdentity worker) {
+        cleanup("stop process for " + worker.name(), () -> processes.stop(workerId, worker.name()));
+        cleanup("retire registry entry for " + worker.name(), () -> registry.retire(workerId));
+        cleanup("remove topology entry for " + worker.name(), () -> topology.removeWorker(workerId));
+        cleanup("remove broker resources for " + worker.name(),
+                () -> messaging.removeWorker(worker.region(), worker.name()));
+    }
+
+    private void cleanup(String operation, Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException exception) {
+            LOGGER.warn("Could not {} after durable worker retirement.", operation, exception);
+        }
     }
 
     private void activity(UUID clusterId, UUID workerId, String type, String description, UUID actor) {
@@ -281,5 +328,5 @@ public class ClusterConfigurationService {
     public record Activity(UUID activityId, String type, String description, String actor, Instant createdAt) {}
     public record UpdateCluster(String name, String description) {}
     public record AddWorker(String name, int cpu, int memoryMb, int vramMb, String notes, boolean startOnSubmit) {}
-    private record WorkerIdentity(UUID id, String name) {}
+    private record WorkerIdentity(UUID id, String name, String region) {}
 }

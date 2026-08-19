@@ -34,7 +34,8 @@ public class ClusterPerformanceService {
         Duration period = Duration.between(from, to);
         Instant previousFrom = from.minus(period);
         List<LifecycleRow> rows = jdbc.query("""
-                SELECT j.id job_id,j.queued_at,j.routed_at,j.started_at job_started,j.finished_at job_finished,
+                SELECT j.id job_id,j.current_attempt_id,j.queued_at,j.routed_at,
+                       j.started_at job_started,j.finished_at job_finished,
                        a.id attempt_id,a.attempt_number,a.created_at attempt_created,
                        a.started_at attempt_started,a.finished_at attempt_finished
                 FROM job_attempts a
@@ -49,6 +50,7 @@ public class ClusterPerformanceService {
                         .addValue("to", Timestamp.from(to)),
                 (resultSet, row) -> new LifecycleRow(
                         resultSet.getObject("job_id", UUID.class),
+                        resultSet.getObject("current_attempt_id", UUID.class),
                         instant(resultSet.getTimestamp("queued_at")),
                         instant(resultSet.getTimestamp("routed_at")),
                         instant(resultSet.getTimestamp("job_started")),
@@ -82,7 +84,8 @@ public class ClusterPerformanceService {
     private List<Observation> observations(List<LifecycleRow> rows, Instant from, Instant to, String metric) {
         List<Observation> result = new ArrayList<>();
         Map<UUID, LifecycleRow> jobs = new LinkedHashMap<>();
-        rows.forEach(row -> jobs.putIfAbsent(row.jobId(), row));
+        rows.stream().filter(LifecycleRow::isCurrentAttempt)
+                .forEach(row -> jobs.putIfAbsent(row.jobId(), row));
         if (metric.equals("average_wait_time")) {
             jobs.values().forEach(row -> addDuration(result, row.routedAt(), row.queuedAt(), from, to));
         } else if (metric.equals("throughput")) {
@@ -141,9 +144,13 @@ public class ClusterPerformanceService {
         return timestamp == null ? null : timestamp.toInstant();
     }
 
-    private record LifecycleRow(UUID jobId, Instant queuedAt, Instant routedAt, Instant jobStarted,
+    private record LifecycleRow(UUID jobId, UUID currentAttemptId, Instant queuedAt, Instant routedAt, Instant jobStarted,
                                 Instant jobFinished, UUID attemptId, int attemptNumber, Instant attemptCreated,
-                                Instant attemptStarted, Instant attemptFinished) {}
+                                Instant attemptStarted, Instant attemptFinished) {
+        boolean isCurrentAttempt() {
+            return attemptId.equals(currentAttemptId);
+        }
+    }
     private record Observation(Instant at, double value) {}
     public record Point(Instant at, double value) {}
     public record Summary(double averageWaitSeconds, double throughputJobsPerMinute,

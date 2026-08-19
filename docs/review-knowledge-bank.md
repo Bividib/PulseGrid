@@ -21,6 +21,10 @@ This document records recurring defects found during implementation and review. 
 | Light-only component colours leaked into dark mode. | Shared components use semantic theme tokens in every state. | Avoid literal white/background values; audit forms, menus, table footers, dialogs, and empty states in both themes. |
 | UI cards, menus, and controls drifted from the reference layout. | Reused concepts have one component scale, spacing system, and interaction pattern. | Prefer shared components and visually compare the live page at the target viewport after changes. |
 | An `operator` role was introduced despite the internal-tool trust model. | Every authenticated PulseGrid user currently has the same administrative capability. | Do not add role-gated controls without a new product decision; retain authentication and document that the model must be revisited before multi-tenant use. |
+| A retired worker was recreated from a stale local-topology entry during bootstrap. | `retired_at` is a durable tombstone that configuration reconciliation must never clear. | Preserve retirement in upserts, skip retired registry entries, and test stale topology against a retired database row. |
+| Worker deletion stopped the process before preventing new placements. | Destructive worker removal establishes a durable scheduling fence before external cleanup. | Disable routing and enter `KILLING` transactionally, reject active attempts, retire durably, then clean process, registry, topology, and broker resources after commit. |
+| Retried jobs inflated throughput and latency for every cluster that handled an earlier attempt. | Job-level cluster metrics belong to the current/completing attempt; attempt-level metrics may include every attempt. | Carry `current_attempt_id` into metric rows and regression-test a job that retries on a second cluster. |
+| A worker with no heartbeat was sampled as zero seconds old. | Missing telemetry means unknown or unavailable, never healthy zero usage or zero age. | Do not fabricate samples for absent measurements; let availability queries fall back to unavailable and test a never-started worker. |
 
 ## Review Checklist
 
@@ -32,3 +36,5 @@ This document records recurring defects found during implementation and review. 
 - Add a focused regression test that reproduces the reviewed failure mode.
 - Run Java 21 backend tests, the frontend production build, PowerShell parsing, `docker compose config --quiet`, and `git diff --check` when relevant.
 - Visually inspect affected light and dark UI states when layout or theming changes.
+- Treat tombstones, missing observations, and terminal states as explicit domain values rather than defaults to active, zero, or healthy.
+- For destructive lifecycle operations, test active-work races, duplicate requests, transaction rollback, and post-commit cleanup failure independently.

@@ -75,8 +75,12 @@ public class LocalTopologyBootstrap implements ApplicationRunner {
                     VALUES (:id,:clusterId,:name,:status,:cpu,:memory,:vram,CAST(:tags AS jsonb),:notes,:routing,NULL)
                     ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name,total_cpu=EXCLUDED.total_cpu,
                         total_memory_mb=EXCLUDED.total_memory_mb,total_vram_mb=EXCLUDED.total_vram_mb,
-                        notes=EXCLUDED.notes,routing_enabled=EXCLUDED.routing_enabled,retired_at=NULL,
+                        notes=EXCLUDED.notes,
+                        routing_enabled=CASE WHEN workers.retired_at IS NOT NULL
+                            THEN FALSE ELSE EXCLUDED.routing_enabled END,
+                        retired_at=workers.retired_at,
                         status=CASE
+                            WHEN workers.retired_at IS NOT NULL THEN workers.status
                             WHEN NOT :active AND workers.status = 'KILLED' THEN workers.status
                             WHEN NOT :active THEN 'OFFLINE'
                             WHEN NOT EXCLUDED.routing_enabled
@@ -98,6 +102,10 @@ public class LocalTopologyBootstrap implements ApplicationRunner {
                     registry.setRoutingEnabled(worker.id(), false);
                 }
             } catch (IllegalArgumentException missing) {
+                Boolean retired = jdbc.queryForObject(
+                        "SELECT retired_at IS NOT NULL FROM workers WHERE id=:id",
+                        new MapSqlParameterSource("id", worker.id()), Boolean.class);
+                if (Boolean.TRUE.equals(retired)) continue;
                 WorkerStatus persistedStatus = WorkerStatus.valueOf(jdbc.queryForObject(
                         "SELECT status FROM workers WHERE id=:id",
                         new MapSqlParameterSource("id", worker.id()), String.class));
