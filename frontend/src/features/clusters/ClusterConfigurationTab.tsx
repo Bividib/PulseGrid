@@ -212,13 +212,14 @@ export function ClusterConfigurationTab({ cluster }: { cluster: Cluster }) {
           pending={routing.isPending || remove.isPending}
           onCancel={() => setConfirmation(null)}
           onConfirm={() => {
-            if (confirmation.kind === "routing") {
+            const action = confirmation;
+            setConfirmation(null);
+            if (action.kind === "routing") {
               routing.mutate(
-                { workerId: confirmation.workerId, enabled: confirmation.enabled },
-                { onSuccess: () => setConfirmation(null) },
+                { workerId: action.workerId, enabled: action.enabled },
               );
             } else {
-              remove.mutate(confirmation.workerId, { onSuccess: () => setConfirmation(null) });
+              remove.mutate(action.workerId);
             }
           }}
         />

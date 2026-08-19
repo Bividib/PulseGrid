@@ -142,6 +142,7 @@ test("broker message browsing exposes only the agreed triage workflow", async ({
   await deleteDialog.getByRole("checkbox").check();
   await deleteDialog.getByRole("button", { name: "Delete permanently" }).click();
   await expect(page.locator(".broker-feedback")).toContainText("permanently deleted");
+  await expect(page.getByRole("heading", { name: "Select a message" })).toBeVisible();
   expect(writes.map(write => `${write.method} ${write.path}`)).toContain("DELETE /api/broker/queues/q.pulsegrid.dlq/messages");
   const serious = (await new AxeBuilder({ page }).analyze()).violations.filter(violation => ["serious", "critical"].includes(violation.impact ?? ""));
   expect(serious).toEqual([]);
@@ -216,7 +217,7 @@ test("every settings control persists independently and diagnostics refresh", as
 
   const scheduler = card("Runtime scheduler policies");
   await scheduler.getByLabel("Job selection").selectOption("priority-aging");
-  await scheduler.getByLabel("Cluster selection").selectOption("best-fit");
+  await scheduler.getByLabel("Cluster selection").selectOption("spread");
   await scheduler.getByLabel("Local placement").selectOption("spread");
   await scheduler.getByRole("button", { name: "Apply policies" }).click();
   await expect(scheduler.getByText("Applied", { exact: true })).toBeVisible();
@@ -224,6 +225,7 @@ test("every settings control persists independently and diagnostics refresh", as
   const broker = card("Broker status");
   await expect(broker.getByText("Connected", { exact: true })).toBeVisible();
   await expect(broker.getByText("7 / 7", { exact: true })).toBeVisible();
+  await expect(broker.getByText("Messages received by the PulseGrid VPN.")).toHaveCount(0);
   const readsBeforeRefresh = brokerReads;
   await broker.getByRole("button", { name: "Refresh" }).click();
   await expect.poll(() => brokerReads).toBeGreaterThan(readsBeforeRefresh);

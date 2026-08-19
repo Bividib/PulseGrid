@@ -138,6 +138,8 @@ export function BrokerPage() {
     onSuccess: async (result) => {
       setDialog(null);
       setDeleteConfirmed(false);
+      setSelectedMessageId("");
+      setInspectorOpen(false);
       setFeedback({ kind: "success", text: result.message });
       await refresh();
     },

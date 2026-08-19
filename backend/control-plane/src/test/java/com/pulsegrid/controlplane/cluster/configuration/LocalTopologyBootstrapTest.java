@@ -17,11 +17,38 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class LocalTopologyBootstrapTest {
+    @Test
+    void retainsInactiveWorkerForManagementWithoutProvisioningItsBrokerConsumer() {
+        UUID clusterId = UUID.randomUUID();
+        UUID workerId = UUID.randomUUID();
+        LocalTopology topology = new LocalTopology(
+                List.of(new LocalTopology.ClusterDefinition(clusterId, "Americas", "am", "", 4, 4096, 0)),
+                List.of(new LocalTopology.WorkerDefinition(
+                        workerId, clusterId, "worker-am-b", 2, 2048, 0, "", false, false)));
+        LocalTopologyStore store = mock(LocalTopologyStore.class);
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        WorkerRegistry registry = mock(WorkerRegistry.class);
+        LocalWorkerMessagingProvisioner messaging = mock(LocalWorkerMessagingProvisioner.class);
+        when(store.read()).thenReturn(topology);
+        when(jdbc.update(anyString(), any(MapSqlParameterSource.class))).thenReturn(0, 1);
+        when(registry.get(workerId)).thenThrow(new IllegalArgumentException("missing"));
+        when(jdbc.queryForObject(anyString(), any(MapSqlParameterSource.class), eq(String.class)))
+                .thenReturn("KILLED");
+
+        new LocalTopologyBootstrap(store, jdbc, registry, messaging).run(mock(ApplicationArguments.class));
+
+        verify(messaging, never()).ensureWorker(anyString(), anyString());
+        ArgumentCaptor<ConfiguredWorker> worker = ArgumentCaptor.forClass(ConfiguredWorker.class);
+        verify(registry).addConfigured(worker.capture());
+        assertThat(worker.getValue().status()).isEqualTo(WorkerStatus.KILLED);
+    }
+
     @Test
     void preservesPersistedLifecycleStateDuringTopologyReconciliation() {
         UUID clusterId = UUID.randomUUID();

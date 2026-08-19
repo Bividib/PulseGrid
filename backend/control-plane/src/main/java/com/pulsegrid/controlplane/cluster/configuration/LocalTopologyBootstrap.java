@@ -60,10 +60,12 @@ public class LocalTopologyBootstrap implements ApplicationRunner {
             }
         }
         for (var worker : topology.workers()) {
-            if (!worker.active()) continue;
             String region = topology.clusters().stream().filter(cluster -> cluster.id().equals(worker.clusterId()))
                     .findFirst().orElseThrow().region();
-            messaging.ensureWorker(region, worker.name());
+            if (worker.active()) {
+                messaging.ensureWorker(region, worker.name());
+            }
+            boolean routingEnabled = worker.active() && worker.routingEnabled();
             int changed = jdbc.update("""
                     INSERT INTO workers(id,cluster_id,name,status,total_cpu,total_memory_mb,total_vram_mb,tags,
                                         notes,routing_enabled,retired_at)
@@ -72,10 +74,10 @@ public class LocalTopologyBootstrap implements ApplicationRunner {
                         total_memory_mb=EXCLUDED.total_memory_mb,total_vram_mb=EXCLUDED.total_vram_mb,
                         notes=EXCLUDED.notes,routing_enabled=EXCLUDED.routing_enabled,retired_at=NULL
                     """, new MapSqlParameterSource("id", worker.id()).addValue("clusterId", worker.clusterId())
-                    .addValue("name", worker.name()).addValue("status", worker.routingEnabled() ? "STARTING" : "OFFLINE")
+                    .addValue("name", worker.name()).addValue("status", routingEnabled ? "STARTING" : "OFFLINE")
                     .addValue("cpu", worker.cpu()).addValue("memory", worker.memoryMb()).addValue("vram", worker.vramMb())
                     .addValue("tags", "{\"region\":\"" + region + "\"}").addValue("notes", worker.notes())
-                    .addValue("routing", worker.routingEnabled()));
+                    .addValue("routing", routingEnabled));
             try {
                 registry.get(worker.id());
             } catch (IllegalArgumentException missing) {

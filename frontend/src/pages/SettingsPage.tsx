@@ -152,19 +152,19 @@ function BrokerStatusCard({ query, refreshing, onRefresh }: {
     <div className="broker-status-list" aria-live="polite">
       <BrokerRow label="Broker connection" value={query.isLoading ? "Checking" : unavailable ? "Unavailable" : "Connected"} badge tone={unavailable ? "bad" : "good"} />
       <BrokerRow label="Message VPN" value={value ? `${value.messageVpn} · ${titleCase(value.vpnState)}` : "—"} />
-      <BrokerRow label="Ingress rate" help="Messages received by the PulseGrid VPN." value={value ? `${value.ingressRate.toFixed(1)} msg/s` : "—"} />
-      <BrokerRow label="Egress rate" help="Messages delivered to consumers." value={value ? `${value.egressRate.toFixed(1)} msg/s` : "—"} />
-      <BrokerRow label="Queued messages" help="Across PulseGrid application queues. This value excludes the broker delivery-incident queue." value={value?.queuedMessages.toLocaleString("en-GB") ?? "—"} />
-      <BrokerRow label="Delivery incidents" help="Messages awaiting investigation." value={value?.deliveryIncidents.toLocaleString("en-GB") ?? "—"} tone={value?.deliveryIncidents ? "bad" : "good"} />
-      <BrokerRow label="Connected consumers" help="Expected PulseGrid consumers are connected." value={value ? `${value.connectedConsumers} / ${value.expectedConsumers}` : "—"} tone={value && value.connectedConsumers < value.expectedConsumers ? "bad" : undefined} />
+      <BrokerRow label="Ingress rate" value={value ? `${value.ingressRate.toFixed(1)} msg/s` : "—"} />
+      <BrokerRow label="Egress rate" value={value ? `${value.egressRate.toFixed(1)} msg/s` : "—"} />
+      <BrokerRow label="Queued messages" value={value?.queuedMessages.toLocaleString("en-GB") ?? "—"} />
+      <BrokerRow label="Delivery incidents" value={value?.deliveryIncidents.toLocaleString("en-GB") ?? "—"} tone={value?.deliveryIncidents ? "bad" : "good"} />
+      <BrokerRow label="Connected consumers" value={value ? `${value.connectedConsumers} / ${value.expectedConsumers}` : "—"} tone={value && value.connectedConsumers < value.expectedConsumers ? "bad" : undefined} />
       <BrokerRow label="Broker uptime" value={formatUptime(value?.uptimeSeconds)} />
     </div>
     <a className="broker-manager-link" href={value?.brokerManagerUrl ?? "http://localhost:8081"} target="_blank" rel="noreferrer"><ExternalLink size={13} /> Open Solace Broker Manager <span>→</span></a>
   </section>;
 }
 
-function BrokerRow({ label, help, value, badge = false, tone }: { label: string; help?: string; value: string; badge?: boolean; tone?: "good" | "bad" }) {
-  return <div className="broker-status-row"><i className={tone === "bad" ? "bad" : ""} /><b>{label}</b>{help && <span>{help}</span>}<strong className={`${badge ? "broker-value-badge" : ""} ${tone ?? ""}`}>{value}</strong></div>;
+function BrokerRow({ label, value, badge = false, tone }: { label: string; value: string; badge?: boolean; tone?: "good" | "bad" }) {
+  return <div className="broker-status-row"><i className={tone === "bad" ? "bad" : ""} /><b>{label}</b><strong className={`${badge ? "broker-value-badge" : ""} ${tone ?? ""}`}>{value}</strong></div>;
 }
 
 function titleCase(value: string) { return value ? value.charAt(0).toUpperCase() + value.slice(1).toLowerCase() : "Unknown"; }

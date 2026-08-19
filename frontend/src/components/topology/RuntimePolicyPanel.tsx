@@ -13,7 +13,7 @@ export function RuntimePolicyPanel() {
     {query.isError ? <div className="settings-inline-error"><p>Runtime policies could not be loaded.</p><button type="button" onClick={() => query.refetch()}>Retry</button></div> : !value ? <p className="settings-muted">Loading runtime configuration…</p> : <>
       <div className="runtime-policy-fields">
         <label>Job selection<select value={value.jobPolicy} onChange={event => setValue({ ...value, jobPolicy: event.target.value })}><option value="fifo">FIFO</option><option value="priority-aging">Priority aging</option><option value="shortest-job-first">Shortest job first</option><option value="least-slack">Least slack</option></select></label>
-        <label>Cluster selection<select value={value.clusterPolicy} onChange={event => setValue({ ...value, clusterPolicy: event.target.value })}><option value="best-fit">Best fit</option></select></label>
+        <label>Cluster selection<select value={value.clusterPolicy} onChange={event => setValue({ ...value, clusterPolicy: event.target.value })}><option value="best-fit">Best fit</option><option value="spread">Spread</option></select></label>
         <label>Local placement<select value={value.localPolicy} onChange={event => setValue({ ...value, localPolicy: event.target.value })}><option value="least-loaded">Least loaded</option><option value="best-fit">Best fit</option><option value="spread">Spread</option></select></label>
       </div>
       <p className="settings-muted">Changes affect future scheduling decisions only.</p>

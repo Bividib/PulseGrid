@@ -891,6 +891,23 @@ test("cluster overview separates runtime use, worker allocation, and remaining c
   await expect(capacity.getByText(/\(QDH\)/)).toHaveCount(0);
 });
 
+test("worker routing confirmation closes when the operation is rejected", async ({ page }) => {
+  await mockProtectedApi(page);
+  await page.route(
+    `**/api/clusters/${ids.cluster}/workers/${ids.worker}/routing`,
+    async (route) => route.fulfill({ status: 400, json: { message: "Worker cannot change routing." } }),
+  );
+  await page.goto(`/#/clusters/${ids.cluster}?tab=configuration`);
+  await page.getByRole("switch", { name: `Disable routing for ${worker.workerName}` })
+    .evaluate((button: HTMLButtonElement) => button.click());
+  const dialog = page.getByRole("alertdialog", { name: "Are you sure?" });
+  await dialog.getByRole("button", { name: "Disable routing" })
+    .evaluate((button: HTMLButtonElement) => button.click());
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("The worker change could not be completed.")).toBeVisible();
+});
+
 test("detail-page back links preserve the actual navigation trail", async ({ page }) => {
   await mockProtectedApi(page);
 

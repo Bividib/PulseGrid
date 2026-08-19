@@ -114,14 +114,14 @@ public class BrokerManagementService {
     public OperationResult delete(UUID actor, String queueName, String messageId) {
         requireQueueName(queueName);
         ConnectionFactory factory = requiredFactory();
-        try (Connection connection = factory.createConnection(); Session session = connection.createSession(false, Session.CLIENT_ACKNOWLEDGE)) {
+        try (Connection connection = factory.createConnection(); Session session = connection.createSession(true, Session.SESSION_TRANSACTED)) {
             connection.start();
             Queue queue = session.createQueue(queueName);
             try (MessageConsumer consumer = session.createConsumer(queue, selector(messageId))) {
                 Message message = consumer.receive(2_000);
                 if (message == null) throw new NoSuchElementException("The broker message is no longer available.");
                 String correlationId = message.getJMSCorrelationID();
-                message.acknowledge();
+                session.commit();
                 audit(actor, "DELETE", queueName, null, messageId, correlationId, "SUCCEEDED", "Broker message permanently removed.");
                 return new OperationResult("SUCCEEDED", "The broker message was permanently deleted.", false);
             }
@@ -181,12 +181,12 @@ public class BrokerManagementService {
     }
 
     private void deleteOriginal(ConnectionFactory factory, String queueName, String messageId) throws Exception {
-        try (Connection connection = factory.createConnection(); Session session = connection.createSession(false, Session.CLIENT_ACKNOWLEDGE)) {
+        try (Connection connection = factory.createConnection(); Session session = connection.createSession(true, Session.SESSION_TRANSACTED)) {
             connection.start();
             try (MessageConsumer consumer = session.createConsumer(session.createQueue(queueName), selector(messageId))) {
                 Message message = consumer.receive(2_000);
                 if (message == null) throw new NoSuchElementException("Original message was not found after retry.");
-                message.acknowledge();
+                session.commit();
             }
         }
     }

@@ -150,7 +150,7 @@ public class WorkerDetailService {
                 new MapSqlParameterSource("id", workerId).addValue("now", Timestamp.from(now)));
         topology.updateWorker(workerId, current -> new LocalTopology.WorkerDefinition(
                 current.id(), current.clusterId(), current.name(), current.cpu(), current.memoryMb(), current.vramMb(),
-                current.notes(), false, current.active()));
+                current.notes(), false, false));
         processes.kill(workerId, worker.workerName());
         registry.markKilled(workerId);
         jdbc.update("UPDATE workers SET status='KILLED',routing_enabled=FALSE,last_status_change_at=:now,updated_at=:now WHERE id=:id",
