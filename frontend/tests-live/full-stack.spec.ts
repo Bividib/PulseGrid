@@ -367,7 +367,7 @@ test("every signed-in user has controls, metrics, notifications, themes, and tru
     const workersResponse = await context.request.get("/api/workers");
     expect(workersResponse.status()).toBe(200);
     const workers = await workersResponse.json() as Array<{ workerId: string; workerSessionId: string; busy: boolean; stale: boolean; status: string }>;
-    const worker = workers.find(candidate => !candidate.busy && !candidate.stale && candidate.status === "HEALTHY");
+    const worker = workers.find(candidate => !candidate.busy && !candidate.stale && ["READY", "HEALTHY"].includes(candidate.status));
     expect(worker, "an idle fresh worker is required for restart proof").toBeTruthy();
     const restart = await postWithCsrf(context.request, `/api/workers/${worker!.workerId}/restart`);
     expect(restart.status()).toBe(200);

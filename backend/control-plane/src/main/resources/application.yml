@@ -31,6 +31,15 @@ management:
       enabled: ${PULSEGRID_ACTUATOR_PROMETHEUS_ENABLED:false}
 
 pulsegrid:
+  local-topology:
+    path: ${PULSEGRID_LOCAL_TOPOLOGY_PATH:config/local-topology.json}
+    worker-jar: ${PULSEGRID_WORKER_JAR_PATH:}
+    runtime-directory: ${PULSEGRID_RUNTIME_DIRECTORY:.pulsegrid}
+    solace-semp-base-url: ${PULSEGRID_SOLACE_SEMP_BASE_URL:http://localhost:8081/SEMP/v2/config}
+    solace-admin-username: ${SOLACE_ADMIN_USERNAME:admin}
+    solace-admin-password: ${SOLACE_ADMIN_PASSWORD:admin}
+    solace-broker-manager-url: ${PULSEGRID_SOLACE_BROKER_MANAGER_URL:http://localhost:8081}
+    runtime-management-enabled: ${PULSEGRID_LOCAL_RUNTIME_MANAGEMENT_ENABLED:false}
   execution:
     allowed-image-patterns: ${PULSEGRID_EXECUTION_ALLOWED_IMAGE_PATTERNS:}
   security:
@@ -45,6 +54,7 @@ pulsegrid:
     max-retries: ${PULSEGRID_ADMISSION_MAX_RETRIES:10}
   messaging:
     jms-enabled: ${PULSEGRID_MESSAGING_JMS_ENABLED:false}
+    expected-core-consumers: ${PULSEGRID_EXPECTED_CORE_CONSUMERS:4}
     solace:
       host: ${SOLACE_HOST:tcp://localhost:55555}
       vpn: ${SOLACE_VPN:pulsegrid}

@@ -9,7 +9,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class WorkerRestartServiceTest {
     @AfterEach
@@ -35,11 +34,13 @@ class WorkerRestartServiceTest {
     }
 
     @Test
-    void restartIsRejectedWithoutATransactionalAcknowledgementBoundary() {
-        WorkerRestartService service = new WorkerRestartService(() -> {});
+    void providerManagedAcknowledgementGetsAGracePeriodBeforeRestart() throws Exception {
+        CountDownLatch restarted = new CountDownLatch(1);
+        WorkerRestartService service = new WorkerRestartService(restarted::countDown);
 
-        assertThatThrownBy(service::restartAfterAcknowledgement)
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("active JMS transaction");
+        service.restartAfterAcknowledgement();
+
+        assertThat(restarted.getCount()).isEqualTo(1);
+        assertThat(restarted.await(2, TimeUnit.SECONDS)).isTrue();
     }
 }

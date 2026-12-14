@@ -9,7 +9,7 @@ import {
   RegisterPage,
   AuthCallbackPage,
 } from "./pages/PublicPages";
-import { JobsPage, HistoryPage } from "./pages/JobsPage";
+import { JobsPage } from "./pages/JobsPage";
 import { CreateJobPage } from "./pages/CreateJobPage";
 import { JobDetailPage } from "./pages/JobDetailPage";
 import {
@@ -19,7 +19,7 @@ import {
   WorkerDetailPage,
 } from "./pages/TopologyPages";
 import { SettingsPage } from "./pages/SettingsPage";
-import { MetricsPage } from "./pages/MetricsPage";
+import { BrokerPage } from "./pages/BrokerPage";
 import { NotFoundPage } from "./pages/States";
 import "./styles.css";
 import "./styles/tokens.css";
@@ -51,9 +51,9 @@ const router = createHashRouter([
           { path: "/clusters/:clusterId", element: <ClusterDetailPage /> },
           { path: "/workers", element: <WorkersPage /> },
           { path: "/workers/:workerId", element: <WorkerDetailPage /> },
-          { path: "/history", element: <HistoryPage /> },
+          { path: "/broker", element: <BrokerPage /> },
+          { path: "/history", element: <Navigate to="/jobs" replace /> },
           { path: "/settings", element: <SettingsPage /> },
-          { path: "/metrics", element: <MetricsPage /> },
         ],
       },
     ],

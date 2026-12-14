@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jms.annotation.EnableJms;
 import org.springframework.jms.config.DefaultJmsListenerContainerFactory;
+import org.springframework.jms.listener.DefaultMessageListenerContainer;
 import org.springframework.jms.connection.CachingConnectionFactory;
 import org.springframework.jms.connection.JmsTransactionManager;
 import org.springframework.jms.core.JmsTemplate;
@@ -57,14 +58,14 @@ public class JmsMessagingConfig {
 
     @Bean
     public JmsTransactionManager jmsTransactionManager(
-            @Qualifier("solaceConnectionFactory") ConnectionFactory connectionFactory
+            @Qualifier("jmsPublisherConnectionFactory") ConnectionFactory connectionFactory
     ) {
         return new JmsTransactionManager(connectionFactory);
     }
 
     @Bean
     public DefaultJmsListenerContainerFactory jmsListenerContainerFactory(
-            @Qualifier("solaceConnectionFactory") ConnectionFactory connectionFactory,
+            @Qualifier("jmsPublisherConnectionFactory") ConnectionFactory connectionFactory,
             @Qualifier("jmsTransactionManager") PlatformTransactionManager transactionManager
     ) {
         DefaultJmsListenerContainerFactory factory = new DefaultJmsListenerContainerFactory();
@@ -72,6 +73,10 @@ public class JmsMessagingConfig {
         factory.setPubSubDomain(false);
         factory.setTransactionManager(transactionManager);
         factory.setConcurrency("1");
+        // A transaction manager makes Spring default to CACHE_NONE. That is appropriate for
+        // externally managed XA transactions, but not for this local JMS transaction manager:
+        // it would open and close a Solace consumer on every one-second receive cycle.
+        factory.setCacheLevel(DefaultMessageListenerContainer.CACHE_CONSUMER);
         factory.setRecoveryInterval(5000L);
         factory.setErrorHandler(new SafeJmsListenerErrorHandler());
         return factory;

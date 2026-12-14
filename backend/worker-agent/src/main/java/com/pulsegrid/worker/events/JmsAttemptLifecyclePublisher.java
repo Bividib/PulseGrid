@@ -33,7 +33,12 @@ public class JmsAttemptLifecyclePublisher implements AttemptLifecyclePublisher {
     }
 
     @Override
-    public void publishStarted(RunAttemptCommand command, String executionId, Instant startedAt) {
+    public void publishStarted(
+            RunAttemptCommand command,
+            AttemptArtifactPaths paths,
+            String executionId,
+            Instant startedAt
+    ) {
         AttemptStartedEvent event = new AttemptStartedEvent(
                 command.jobId(),
                 command.attemptId(),
@@ -44,6 +49,9 @@ public class JmsAttemptLifecyclePublisher implements AttemptLifecyclePublisher {
                 command.assignmentGeneration(),
                 command.fencingToken(),
                 executionId,
+                paths.stdoutPathString(),
+                paths.stderrPathString(),
+                paths.attemptDirectoryString(),
                 startedAt
         );
         publish(MessageTypes.ATTEMPT_STARTED, TopicNames.attemptStarted(command.region(), command.workerName()), command, event);

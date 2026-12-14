@@ -25,39 +25,54 @@ public class HeartbeatPublisher {
     private final ObjectMapper objectMapper;
     private final JmsTemplate jmsTemplate;
     private final Clock clock;
+    private final WorkerTelemetryCollector telemetry;
     private final UUID workerSessionId = UUID.randomUUID();
+    private final Instant sessionStartedAt;
     private final AtomicLong sequence = new AtomicLong();
 
     public HeartbeatPublisher(
             WorkerProperties properties,
             ObjectMapper objectMapper,
             @Qualifier("heartbeatJmsTemplate") JmsTemplate jmsTemplate,
-            Clock clock
+            Clock clock,
+            WorkerTelemetryCollector telemetry
     ) {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.jmsTemplate = jmsTemplate;
         this.clock = clock;
+        this.telemetry = telemetry;
+        this.sessionStartedAt = clock.instant();
     }
 
     @Scheduled(fixedDelayString = "${pulsegrid.worker.heartbeat-interval-ms:2000}")
     public void publishHeartbeat() throws Exception {
+        WorkerTelemetryCollector.Snapshot runtime = telemetry.snapshot();
+        int availableCpu = Math.max(0, properties.cpu() - runtime.allocatedCpu());
+        int availableMemory = Math.max(0, properties.memoryMb() - runtime.allocatedMemoryMb());
+        Integer availableVram = properties.vramMb() == null ? null
+                : Math.max(0, properties.vramMb() - runtime.allocatedVramMb());
         WorkerHeartbeatEvent heartbeat = new WorkerHeartbeatEvent(
                 properties.id(),
                 workerSessionId,
                 properties.name(),
                 properties.region(),
                 sequence.incrementAndGet(),
-                WorkerStatus.HEALTHY.name(),
+                WorkerStatus.READY.name(),
                 properties.cpu(),
                 properties.memoryMb(),
                 properties.vramMb(),
-                properties.cpu(),
-                properties.memoryMb(),
-                properties.vramMb(),
-                null,
+                availableCpu,
+                availableMemory,
+                availableVram,
+                runtime.activeAttempts().isEmpty() ? null : runtime.activeAttempts().getFirst().attemptId().toString(),
                 properties.tags(),
-                clock.instant()
+                clock.instant(),
+                runtime.activeAttempts(),
+                runtime.physicalCpuPercent(),
+                runtime.physicalMemoryUsedMb(),
+                sessionStartedAt,
+                runtime.systemInformation()
         );
         EventEnvelope<WorkerHeartbeatEvent> envelope = EventEnvelope.of(
                 MessageTypes.WORKER_HEARTBEAT,

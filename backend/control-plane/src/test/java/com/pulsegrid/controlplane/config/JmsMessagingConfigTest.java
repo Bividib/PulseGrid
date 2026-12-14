@@ -3,6 +3,7 @@ package com.pulsegrid.controlplane.config;
 import jakarta.jms.ConnectionFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.jms.connection.CachingConnectionFactory;
+import org.springframework.jms.listener.DefaultMessageListenerContainer;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,5 +36,7 @@ class JmsMessagingConfigTest {
         assertThat(ReflectionTestUtils.getField(factory, "errorHandler"))
                 .isInstanceOf(com.pulsegrid.common.messaging.SafeJmsListenerErrorHandler.class);
         assertThat(ReflectionTestUtils.getField(factory, "sessionTransacted")).isEqualTo(true);
+        assertThat(ReflectionTestUtils.getField(factory, "cacheLevel"))
+                .isEqualTo(DefaultMessageListenerContainer.CACHE_CONSUMER);
     }
 }

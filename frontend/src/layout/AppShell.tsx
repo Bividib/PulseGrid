@@ -7,45 +7,62 @@ import {
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowRight,
-  BarChart3,
   Bell,
-  ChevronDown,
-  ChevronRight,
+  CheckCheck,
   CirclePlus,
   Database,
-  History,
+  LogOut,
   Network,
   Search,
   Server,
+  MessagesSquare,
   Settings,
+  Trash2,
+  X,
 } from "lucide-react";
 import { useAuth } from "../auth/AuthProvider";
 import { operationsApi, type SearchItem } from "../api/operations";
 import { useRealtime } from "../hooks/useRealtime";
 import { notificationsApi } from "../api/notifications";
+import { settingsApi } from "../api/settings";
 import { formatDateTime } from "../lib/format";
+import { qk } from "../lib/queryKeys";
 
 export function AppShell() {
   const { user, logout } = useAuth();
   const nav = useNavigate();
-  const realtime = useRealtime(user);
+  useRealtime(user);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [activityOpen, setActivityOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationBusy, setNotificationBusy] = useState<string | null>(null);
+  const [notificationError, setNotificationError] = useState("");
   const [term, setTerm] = useState("");
   const [debouncedTerm, setDebouncedTerm] = useState("");
   const [selected, setSelected] = useState(0);
   const searchTrigger = useRef<HTMLButtonElement>(null);
   const palette = useRef<HTMLDivElement>(null);
-  const activityTrigger = useRef<HTMLButtonElement>(null);
-  const activityPanel = useRef<HTMLDivElement>(null);
+  const notificationTrigger = useRef<HTMLButtonElement>(null);
+  const notificationPanel = useRef<HTMLDivElement>(null);
 
+  const userSettings = useQuery({
+    queryKey: qk.settings,
+    queryFn: settingsApi.get,
+    enabled: Boolean(user),
+  });
   useEffect(() => {
-    document.documentElement.dataset.theme = "light";
-    document.documentElement.dataset.themePreference = "light";
-    localStorage.setItem("pulsegrid-theme", "light");
-  }, []);
+    const preference = userSettings.data?.theme ?? localStorage.getItem("pulsegrid-theme") ?? "system";
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const resolved = preference === "system" ? (media.matches ? "dark" : "light") : preference;
+      document.documentElement.dataset.theme = resolved;
+      document.documentElement.dataset.themePreference = preference;
+      localStorage.setItem("pulsegrid-theme", preference);
+    };
+    apply();
+    if (preference !== "system") return;
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [userSettings.data?.theme]);
   useEffect(() => {
     const timeout = window.setTimeout(() => setDebouncedTerm(term.trim()), 250);
     return () => window.clearTimeout(timeout);
@@ -55,11 +72,6 @@ export function AppShell() {
     queryKey: ["search", debouncedTerm],
     queryFn: ({ signal }) => operationsApi.search(debouncedTerm, signal),
     enabled: debouncedTerm.length >= 2,
-  });
-  const activity = useQuery({
-    queryKey: ["activity"],
-    queryFn: operationsApi.activity,
-    enabled: activityOpen,
   });
   const summary = useQuery({
     queryKey: ["dashboard-summary"],
@@ -79,13 +91,11 @@ export function AppShell() {
     { name: "Create Job", path: "/create", icon: CirclePlus },
     { name: "Clusters", path: "/clusters", icon: Server },
     { name: "Workers", path: "/workers", icon: Network },
-    { name: "History", path: "/history", icon: History },
+    { name: "Broker", path: "/broker", icon: MessagesSquare },
     { name: "Settings", path: "/settings", icon: Settings },
-    { name: "Metrics", path: "/metrics", icon: BarChart3 },
   ];
 
   function openSearch() {
-    setActivityOpen(false);
     setNotificationsOpen(false);
     setSelected(0);
     setSearchOpen(true);
@@ -94,17 +104,11 @@ export function AppShell() {
     setSearchOpen(false);
     window.setTimeout(() => searchTrigger.current?.focus());
   }
-  function closeActivity(restoreFocus = true) {
-    setActivityOpen(false);
-    if (restoreFocus) window.setTimeout(() => activityTrigger.current?.focus());
-  }
-  function toggleActivity() {
-    if (activityOpen) closeActivity();
-    else {
-      setSearchOpen(false);
-      setNotificationsOpen(false);
-      setActivityOpen(true);
-    }
+  function closeNotifications(restoreFocus = true) {
+    setNotificationsOpen(false);
+    setNotificationError("");
+    if (restoreFocus)
+      window.setTimeout(() => notificationTrigger.current?.focus());
   }
   function openResult(result: SearchItem) {
     nav(`/${result.kind === "job" ? "jobs" : `${result.kind}s`}/${result.id}`);
@@ -149,34 +153,33 @@ export function AppShell() {
       }
       if (event.key === "Escape") {
         if (searchOpen) closeSearch();
-        else if (activityOpen) closeActivity();
-        else if (notificationsOpen) setNotificationsOpen(false);
+        else if (notificationsOpen) closeNotifications();
       }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [searchOpen, activityOpen, notificationsOpen]);
+  }, [searchOpen, notificationsOpen]);
   useEffect(() => {
-    if (!activityOpen) return;
+    if (!notificationsOpen) return;
     const frame = window.requestAnimationFrame(() =>
-      activityPanel.current
+      notificationPanel.current
         ?.querySelector<HTMLElement>("button:not([disabled]), a[href]")
         ?.focus(),
     );
     const outside = (event: PointerEvent) => {
       const target = event.target as Node;
       if (
-        !activityPanel.current?.contains(target) &&
-        !activityTrigger.current?.contains(target)
+        !notificationPanel.current?.contains(target) &&
+        !notificationTrigger.current?.contains(target)
       )
-        closeActivity(false);
+        closeNotifications(false);
     };
     document.addEventListener("pointerdown", outside);
     return () => {
       window.cancelAnimationFrame(frame);
       document.removeEventListener("pointerdown", outside);
     };
-  }, [activityOpen]);
+  }, [notificationsOpen]);
 
   return (
     <div className="shell">
@@ -197,14 +200,6 @@ export function AppShell() {
             </NavLink>
           ))}
         </nav>
-        <section className="sidebar-health" aria-label="System health">
-          <span>
-            <i aria-hidden="true" />
-            System healthy
-          </span>
-          <ChevronRight size={15} />
-          <small>All systems operating normally</small>
-        </section>
         <section
           className="sidebar-summary"
           aria-label="Live dashboard summary"
@@ -235,9 +230,6 @@ export function AppShell() {
               <dd>{summary.data ? summary.data.totalJobs : "—"}</dd>
             </div>
           </dl>
-          <NavLink to="/metrics">
-            View metrics <ArrowRight size={15} />
-          </NavLink>
         </section>
       </aside>
       <section className="shell-main">
@@ -253,27 +245,7 @@ export function AppShell() {
             <kbd>⌘ K</kbd>
           </button>
           <button
-            ref={activityTrigger}
-            className="health-pill"
-            aria-label="Activity"
-            aria-expanded={activityOpen}
-            aria-haspopup="dialog"
-            aria-controls="activity-panel"
-            onClick={toggleActivity}
-          >
-            <i aria-hidden="true" />
-            System healthy
-          </button>
-          <span className={`connection-state ${realtime}`} role="status">
-            <i aria-hidden="true" />
-            WebSocket{" "}
-            {realtime === "connected"
-              ? "connected"
-              : realtime === "disconnected"
-                ? "reconnecting"
-                : "starting"}
-          </span>
-          <button
+            ref={notificationTrigger}
             className="notification-icon notification-trigger"
             aria-label={`Notifications${notifications.data?.unreadCount ? `, ${notifications.data.unreadCount} unread` : ""}`}
             aria-expanded={notificationsOpen}
@@ -281,8 +253,8 @@ export function AppShell() {
             aria-controls="notifications-panel"
             onClick={() => {
               setSearchOpen(false);
-              setActivityOpen(false);
               setNotificationsOpen((open) => !open);
+              setNotificationError("");
             }}
           >
             <Bell size={20} />
@@ -305,7 +277,7 @@ export function AppShell() {
               void logout().catch(() => undefined);
             }}
           >
-            <ChevronDown size={17} />
+            <LogOut size={18} />
           </button>
         </header>
         {searchOpen && (
@@ -361,91 +333,143 @@ export function AppShell() {
         {notificationsOpen && (
           <div
             id="notifications-panel"
+            ref={notificationPanel}
             className="activity-panel notification-panel"
             role="dialog"
             aria-modal="true"
             aria-labelledby="notifications-heading"
+            onKeyDown={(event) =>
+              trapFocus(event, notificationPanel.current)
+            }
           >
             <div className="activity-heading">
-              <h2 id="notifications-heading">Notifications</h2>
-              <div>
+              <div className="notification-title">
+                <h2 id="notifications-heading">Notifications</h2>
+                {!!notifications.data?.totalItems && (
+                  <span>{notifications.data.totalItems}</span>
+                )}
+              </div>
+              <div className="notification-toolbar">
                 {!!notifications.data?.unreadCount && (
                   <button
                     type="button"
+                    className="notification-action primary"
+                    disabled={notificationBusy !== null}
                     onClick={async () => {
-                      await notificationsApi.readAll();
-                      await notifications.refetch();
+                      setNotificationBusy("read-all");
+                      setNotificationError("");
+                      try {
+                        await notificationsApi.readAll();
+                        await notifications.refetch();
+                      } catch {
+                        setNotificationError(
+                          "Notifications could not be marked as read.",
+                        );
+                      } finally {
+                        setNotificationBusy(null);
+                      }
                     }}
                   >
-                    Read all
+                    <CheckCheck size={15} />
+                    Mark all read
+                  </button>
+                )}
+                {!!notifications.data?.items.length && (
+                  <button
+                    type="button"
+                    className="notification-action secondary"
+                    disabled={notificationBusy !== null}
+                    onClick={async () => {
+                      if (
+                        !window.confirm(
+                          "Delete all notifications? This cannot be undone.",
+                        )
+                      )
+                        return;
+                      setNotificationBusy("delete-all");
+                      setNotificationError("");
+                      try {
+                        await notificationsApi.deleteAll();
+                        await notifications.refetch();
+                      } catch {
+                        setNotificationError(
+                          "Notifications could not be deleted.",
+                        );
+                      } finally {
+                        setNotificationBusy(null);
+                      }
+                    }}
+                  >
+                    <Trash2 size={15} />
+                    Delete all
                   </button>
                 )}
                 <button
                   type="button"
+                  className="notification-close"
                   aria-label="Close notifications"
-                  onClick={() => setNotificationsOpen(false)}
+                  onClick={() => closeNotifications()}
                 >
-                  &times;
+                  <X size={18} />
                 </button>
               </div>
             </div>
-            {notifications.data?.items.length ? (
-              notifications.data.items.map((item) => (
-                <button
-                  className={item.readAt ? "" : "unread"}
-                  key={item.id}
-                  onClick={async () => {
-                    if (!item.readAt) await notificationsApi.read(item.id);
-                    setNotificationsOpen(false);
-                    await notifications.refetch();
-                    if (item.jobId) nav(`/jobs/${item.jobId}`);
-                  }}
-                >
-                  <b>{item.title}</b>
-                  <span>{item.message}</span>
-                  <time>{formatDateTime(item.createdAt)}</time>
-                </button>
-              ))
-            ) : (
-              <p>No dashboard notifications.</p>
+            {notificationError && (
+              <p className="notification-error" role="alert">
+                {notificationError}
+              </p>
             )}
-          </div>
-        )}
-        {activityOpen && (
-          <div
-            id="activity-panel"
-            ref={activityPanel}
-            className="activity-panel"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="activity-heading"
-            onKeyDown={(event) => trapFocus(event, activityPanel.current)}
-          >
-            <div className="activity-heading">
-              <h2 id="activity-heading">Recent activity</h2>
-              <button
-                type="button"
-                aria-label="Close activity"
-                onClick={() => closeActivity()}
-              >
-                &times;
-              </button>
-            </div>
-            {activity.data?.length ? (
-              activity.data.map((item) => (
-                <button
-                  key={item.eventId}
-                  onClick={() => {
-                    nav(`/jobs/${item.jobId}`);
-                    closeActivity(false);
-                  }}
-                >
-                  <b>{item.jobName}</b>
-                  <span>{item.eventType}</span>
-                </button>
-              ))
+            {notifications.data?.items.length ? (
+              <div className="notification-list">
+                {notifications.data.items.map((item) => (
+                  <article
+                    className={`notification-card${item.readAt ? "" : " unread"}`}
+                    key={item.id}
+                  >
+                    <button
+                      type="button"
+                      className="notification-content"
+                      onClick={async () => {
+                        if (!item.readAt) await notificationsApi.read(item.id);
+                        closeNotifications(false);
+                        await notifications.refetch();
+                        if (item.jobId) nav(`/jobs/${item.jobId}`);
+                      }}
+                    >
+                      <span className="notification-copy">
+                        <b>{item.title}</b>
+                        <span>{item.message}</span>
+                      </span>
+                      <time>{formatDateTime(item.createdAt)}</time>
+                    </button>
+                    <button
+                      type="button"
+                      className="notification-delete"
+                      aria-label={`Delete notification: ${item.title}`}
+                      title="Delete notification"
+                      disabled={notificationBusy !== null}
+                      onClick={async () => {
+                        setNotificationBusy(item.id);
+                        setNotificationError("");
+                        try {
+                          await notificationsApi.delete(item.id);
+                          await notifications.refetch();
+                        } catch {
+                          setNotificationError(
+                            "The notification could not be deleted.",
+                          );
+                        } finally {
+                          setNotificationBusy(null);
+                        }
+                      }}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </article>
+                ))}
+              </div>
             ) : (
-              <p>No recent job activity.</p>
+              <p className="notification-empty">No notifications.</p>
             )}
           </div>
         )}

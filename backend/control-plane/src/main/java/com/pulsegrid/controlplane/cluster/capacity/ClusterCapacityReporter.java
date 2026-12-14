@@ -33,7 +33,7 @@ public class ClusterCapacityReporter {
 
     public void refreshCluster(UUID clusterId) {
         List<WorkerSnapshot> healthyWorkers = workerRegistry.liveSnapshotsForCluster(clusterId).stream()
-                .filter(worker -> worker.status() == WorkerStatus.HEALTHY)
+                .filter(worker -> worker.status().isSchedulable())
                 .toList();
         ClusterCapacityLoad load = repository.load(clusterId);
         repository.persist(snapshot(clusterId, healthyWorkers, load), clock.instant());
@@ -62,6 +62,9 @@ public class ClusterCapacityReporter {
         return new ClusterCapacitySnapshot(
                 clusterId,
                 region,
+                totalCpu,
+                totalMemoryMb,
+                totalVramMb,
                 Math.min(reportedAvailableCpu, durableCpu),
                 Math.min(reportedAvailableMemoryMb, durableMemoryMb),
                 minNullable(reportedAvailableVramMb, durableVramMb),

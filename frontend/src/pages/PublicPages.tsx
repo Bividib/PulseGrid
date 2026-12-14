@@ -256,7 +256,7 @@ function DashboardPreview() {
     <div className="dashboard-preview" aria-label="Illustrative dashboard preview">
       <aside>
         <Brand compact />
-        {['Overview', 'Jobs', 'Clusters', 'Workers', 'History', 'Settings'].map((item, index) => <span className={index === 1 ? "active" : ""} key={item}><i />{item}</span>)}
+        {['Overview', 'Jobs', 'Clusters', 'Workers', 'Settings'].map((item, index) => <span className={index === 1 ? "active" : ""} key={item}><i />{item}</span>)}
         <small><b />Illustrative preview</small>
       </aside>
       <div className="preview-main">

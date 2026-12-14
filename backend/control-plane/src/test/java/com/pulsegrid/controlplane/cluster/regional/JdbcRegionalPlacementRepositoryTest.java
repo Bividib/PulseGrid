@@ -113,12 +113,33 @@ class JdbcRegionalPlacementRepositoryTest {
         verify(jdbcTemplate, never()).update(anyString(), any(SqlParameterSource.class));
     }
 
+    @Test
+    void routingDisabledWorkerCannotReceiveAnAttemptEvenWhenReady() throws Exception {
+        stubPlacementState(JobStatus.ROUTED, AttemptStatus.ROUTED_TO_CLUSTER, null, WorkerStatus.READY, false);
+
+        RegionalPlacementResult result = repository.assign(request(), worker());
+
+        assertThat(result.status()).isEqualTo(RegionalPlacementStatus.WORKER_NOT_AVAILABLE);
+        verify(jdbcTemplate, never()).update(anyString(), any(SqlParameterSource.class));
+    }
+
     @SuppressWarnings({"rawtypes", "unchecked"})
     private void stubPlacementState(
             JobStatus jobStatus,
             AttemptStatus attemptStatus,
             UUID assignedWorkerId,
             WorkerStatus workerStatus
+    ) throws Exception {
+        stubPlacementState(jobStatus, attemptStatus, assignedWorkerId, workerStatus, true);
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private void stubPlacementState(
+            JobStatus jobStatus,
+            AttemptStatus attemptStatus,
+            UUID assignedWorkerId,
+            WorkerStatus workerStatus,
+            boolean routingEnabled
     ) throws Exception {
         when(jdbcTemplate.query(contains("FROM job_attempts"), any(SqlParameterSource.class), any(RowMapper.class)))
                 .thenAnswer(invocation -> {
@@ -135,6 +156,7 @@ class JdbcRegionalPlacementRepositoryTest {
                     when(resultSet.getInt("assignment_generation")).thenReturn(0);
                     when(resultSet.getObject("worker_cluster_id", UUID.class)).thenReturn(CLUSTER_ID);
                     when(resultSet.getString("worker_status")).thenReturn(workerStatus.name());
+                    when(resultSet.getBoolean("worker_routing_enabled")).thenReturn(routingEnabled);
                     when(resultSet.getInt("worker_total_cpu")).thenReturn(2);
                     when(resultSet.getInt("worker_total_memory_mb")).thenReturn(2048);
                     when(resultSet.getObject("worker_total_vram_mb", Integer.class)).thenReturn(null);

@@ -10,6 +10,7 @@ SELECT
     a.assignment_generation,
     w.cluster_id AS worker_cluster_id,
     w.status AS worker_status,
+    w.routing_enabled AS worker_routing_enabled,
     w.total_cpu AS worker_total_cpu,
     w.total_memory_mb AS worker_total_memory_mb,
     w.total_vram_mb AS worker_total_vram_mb

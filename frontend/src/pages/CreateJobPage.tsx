@@ -1,10 +1,18 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type MouseEvent,
+} from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
+  CheckCircle2,
   ChevronDown,
+  LoaderCircle,
   Save,
   Settings as SettingsIcon,
 } from "lucide-react";
@@ -199,7 +207,8 @@ export function CreateJobPage() {
     }
     return true;
   }
-  function next() {
+  function next(event: MouseEvent<HTMLButtonElement>) {
+    event.preventDefault();
     if (validate(step)) setStep((current) => Math.min(3, current + 1));
   }
   function submit(event: FormEvent) {
@@ -238,10 +247,37 @@ export function CreateJobPage() {
     <main className="page create-job-page">
       <header className="page-title">
         <div>
-          <h1>Create Job</h1>
-          <p>Configure your job in a few simple steps</p>
+          <h1>{cloneId ? "Clone Job" : "Create Job"}</h1>
+          <p>
+            {cloneId
+              ? "Review the copied configuration before creating a new job"
+              : "Configure your job in a few simple steps"}
+          </p>
         </div>
       </header>
+      {cloneId && clone.isPending && (
+        <div className="clone-feedback clone-feedback-loading" role="status">
+          <LoaderCircle aria-hidden="true" className="spin" size={20} />
+          <div>
+            <strong>Preparing clone</strong>
+            <span>Copying the original job configuration…</span>
+          </div>
+        </div>
+      )}
+      {clone.data && (
+        <div className="clone-feedback" role="status">
+          <CheckCircle2 aria-hidden="true" size={20} />
+          <div>
+            <strong>Cloned from {clone.data.name}</strong>
+            <span>A new, unscheduled copy is ready for you to review.</span>
+          </div>
+        </div>
+      )}
+      {cloneId && clone.isError && (
+        <p className="form-error" role="alert">
+          The source job could not be cloned. Return to Jobs and try again.
+        </p>
+      )}
       {draftPrompt && (
         <section
           className="draft-prompt"
@@ -615,12 +651,22 @@ export function CreateJobPage() {
             Save draft
           </button>
           {step < 3 ? (
-            <button className="button" type="button" onClick={next}>
+            <button
+              className="button"
+              key="next-step"
+              type="button"
+              onClick={next}
+            >
               Next
               <ArrowRight size={17} />
             </button>
           ) : (
-            <button className="button" disabled={mutation.isPending}>
+            <button
+              className="button"
+              key="submit-job"
+              type="submit"
+              disabled={mutation.isPending}
+            >
               {mutation.isPending ? "Submitting…" : "Submit job"}
               <ArrowRight size={17} />
             </button>

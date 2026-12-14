@@ -6,9 +6,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
+import java.util.UUID;
 import com.pulsegrid.common.domain.JobStatus;
 
-public record JobListQuery(String q, List<String> statuses, String region, Integer priority,
+public record JobListQuery(String q, List<String> statuses, String region, UUID workerId, String workerName, Integer priority,
                            Instant createdFrom, Instant createdTo, int page, int size, String sort) {
     private static final Map<String, String> SORT_COLUMNS = Map.of(
             "createdAt", "j.created_at", "queuedAt", "j.queued_at", "startedAt", "j.started_at",
@@ -22,6 +23,9 @@ public record JobListQuery(String q, List<String> statuses, String region, Integ
                 throw new BadRequestException("Unsupported job status: " + status + ".");
             }
         }).distinct().toList();
+        workerName = workerName == null ? null : workerName.trim();
+        if (workerName != null && workerName.length() > 100)
+            throw new BadRequestException("Worker search must be 100 characters or fewer.");
         if (page < 0) throw new BadRequestException("Page must be zero or greater.");
         if (size < 1 || size > 100) throw new BadRequestException("Size must be between 1 and 100.");
         if (createdFrom != null && createdTo != null && createdFrom.isAfter(createdTo)) throw new BadRequestException("createdFrom must not be after createdTo.");

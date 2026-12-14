@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { Box, CalendarDays, Ellipsis, Plus, Search } from "lucide-react";
 import { jobsApi } from "../api/jobs";
 import { topologyApi } from "../api/topology";
@@ -9,19 +9,16 @@ import type { Job } from "../api/contracts";
 import { DataTable, type DataColumn } from "../components/data/DataTable";
 import { FilterBar } from "../components/data/FilterBar";
 import { Pagination } from "../components/data/Pagination";
-import { StatusBadge } from "../components/ui/StatusBadge";
+import { StatusBadge, statusLabel } from "../components/ui/StatusBadge";
 import { RegionLabel, regionFlag } from "../components/ui/RegionLabel";
 import { formatDateTime, formatTime } from "../lib/format";
 import { qk } from "../lib/queryKeys";
 import { Empty, ErrorState, Loading } from "./States";
+import {
+  ContextualBackLink,
+  navigationState,
+} from "../components/navigation/ContextualBackLink";
 
-const terminal = [
-  "SUCCEEDED",
-  "FAILED",
-  "CANCELLED",
-  "TIMED_OUT",
-  "DEAD_LETTER",
-];
 const statuses = [
   "CREATED",
   "QUEUED",
@@ -31,7 +28,10 @@ const statuses = [
   "RUNNING",
   "RETRYING",
   "CANCEL_REQUESTED",
-  ...terminal,
+  "SUCCEEDED",
+  "FAILED",
+  "CANCELLED",
+  "TIMED_OUT",
 ];
 const cancellable = new Set([
   "CREATED",
@@ -62,11 +62,14 @@ function JobActions({
   job,
   cancelling,
   onCancel,
+  originLabel,
 }: {
   job: Job;
   cancelling: boolean;
   onCancel: () => void;
+  originLabel: string;
 }) {
+  const location = useLocation();
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ left: 0, top: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -145,6 +148,7 @@ function JobActions({
             <Link
               role="menuitem"
               to={`/jobs/${job.id}`}
+              state={navigationState(location, originLabel)}
               onClick={() => setOpen(false)}
             >
               View
@@ -175,50 +179,83 @@ function JobActions({
   );
 }
 
-export function JobsPage({ history = false }: { history?: boolean }) {
+export function JobsPage() {
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const queryClient = useQueryClient();
   const [searchText, setSearchText] = useState(params.get("q") ?? "");
+  const [workerText, setWorkerText] = useState(
+    params.get("workerName") ?? "",
+  );
+  const syncedSearch = useRef(params.get("q") ?? "");
+  const syncedWorker = useRef(params.get("workerName") ?? "");
   const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
-  const selectedStatuses = params.getAll("status").length
-    ? params.getAll("status")
-    : history
-      ? terminal
-      : [];
-
-  useEffect(() => setSearchText(params.get("q") ?? ""), [params]);
-  useEffect(() => {
-    const timeout = window.setTimeout(() => {
-      const current = params.get("q") ?? "";
-      if (searchText.trim() === current) return;
-      const next = new URLSearchParams(params);
-      searchText.trim() ? next.set("q", searchText.trim()) : next.delete("q");
-      next.set("page", "0");
-      setParams(next, { replace: true });
-    }, 350);
-    return () => window.clearTimeout(timeout);
-  }, [searchText, params, setParams]);
+  const selectedStatuses = params.getAll("status");
+  const selectedStatusCount = new Set(
+    selectedStatuses.map((status) => status === "DEAD_LETTER" ? "FAILED" : status),
+  ).size;
 
   const request = new URLSearchParams(params);
-  if (history && !request.has("status"))
-    terminal.forEach((status) => request.append("status", status));
-  const from = request.get("from"),
-    to = request.get("to");
+  const created = request.get("created");
+  request.delete("created");
   request.delete("from");
   request.delete("to");
-  if (from) request.set("createdFrom", `${from}T00:00:00.000Z`);
-  if (to) request.set("createdTo", `${to}T23:59:59.999Z`);
+  if (created) {
+    request.set("createdFrom", `${created}T00:00:00.000Z`);
+    request.set("createdTo", `${created}T23:59:59.999Z`);
+  }
   if (!request.has("size")) request.set("size", "25");
   if (!request.has("sort")) request.set("sort", "createdAt,desc");
   const search = `?${request.toString()}`;
   const jobs = useQuery({
     queryKey: qk.jobs(search),
     queryFn: () => jobsApi.list(search),
+    // Keep the filter form mounted while the debounced request refreshes.
+    // Unmounting it here destroys the focused input and its caret.
+    placeholderData: (previous) => previous,
   });
   const clusters = useQuery({
     queryKey: ["clusters"],
     queryFn: topologyApi.clusters,
   });
+  const workers = useQuery({
+    queryKey: ["workers"],
+    queryFn: topologyApi.workers,
+  });
+  useEffect(() => {
+    const query = params.get("q") ?? "";
+    if (query !== syncedSearch.current) {
+      syncedSearch.current = query;
+      setSearchText(query);
+    }
+    const workerName = params.get("workerName");
+    const workerId = params.get("workerId");
+    if (workerName !== null) {
+      if (workerName !== syncedWorker.current) {
+        syncedWorker.current = workerName;
+        setWorkerText(workerName);
+      }
+      return;
+    }
+    if (!workerId) {
+      if (syncedWorker.current) {
+        syncedWorker.current = "";
+        setWorkerText("");
+      }
+      return;
+    }
+    const selectedWorker = workers.data?.find(
+      (worker) => worker.workerId === workerId,
+    );
+    if (selectedWorker && selectedWorker.workerName !== syncedWorker.current) {
+      syncedWorker.current = selectedWorker.workerName;
+      setWorkerText(selectedWorker.workerName);
+    }
+  }, [params, workers.data]);
+  useEffect(() => {
+    const timeout = window.setTimeout(() => commitTextFilters(true), 500);
+    return () => window.clearTimeout(timeout);
+  }, [searchText, workerText, workers.data]);
   const cancel = useMutation({
     mutationFn: (id: string) => jobsApi.cancel(id),
     onSuccess: () => {
@@ -235,13 +272,54 @@ export function JobsPage({ history = false }: { history?: boolean }) {
   }
   function toggleStatus(status: string) {
     const next = new URLSearchParams(params);
-    const values = selectedStatuses.includes(status)
-      ? selectedStatuses.filter((item) => item !== status)
-      : [...selectedStatuses, status];
+    const failureStatuses = ["FAILED", "DEAD_LETTER"];
+    const selected = status === "FAILED"
+      ? selectedStatuses.some((item) => failureStatuses.includes(item))
+      : selectedStatuses.includes(status);
+    const values = selected
+      ? selectedStatuses.filter((item) => status !== "FAILED" ? item !== status : !failureStatuses.includes(item))
+      : [...selectedStatuses, ...(status === "FAILED" ? failureStatuses : [status])];
     next.delete("status");
     values.forEach((item) => next.append("status", item));
     next.set("page", "0");
     setParams(next);
+  }
+  function commitTextFilters(
+    replace = false,
+    searchValue = searchText,
+    workerValue = workerText,
+  ) {
+    const query = searchValue.trim();
+    const workerQuery = workerValue.trim();
+    const match = workers.data?.find(
+      (worker) =>
+        worker.workerName.toLowerCase() === workerQuery.toLowerCase(),
+    );
+    const next = new URLSearchParams(params);
+    query ? next.set("q", query) : next.delete("q");
+    workerQuery
+      ? next.set("workerName", workerQuery)
+      : next.delete("workerName");
+    if (match) {
+      next.set("workerId", match.workerId);
+      next.set("workerName", match.workerName);
+    } else if (
+      workers.data ||
+      (params.get("workerName") ?? "").toLowerCase() !==
+        workerQuery.toLowerCase()
+    ) {
+      next.delete("workerId");
+    }
+    next.set("page", "0");
+    if (next.toString() !== params.toString()) setParams(next, { replace });
+  }
+  function commitFilterForm(form: HTMLFormElement) {
+    const fields = form.elements;
+    commitTextFilters(
+      false,
+      (fields.namedItem("jobSearch") as HTMLInputElement).value,
+      (fields.namedItem("workerSearch") as HTMLInputElement).value,
+    );
   }
   function selectJob(id: string, checked: boolean) {
     setSelectedJobs((current) => {
@@ -294,7 +372,12 @@ export function JobsPage({ history = false }: { history?: boolean }) {
             <Box size={18} />
           </i>
           <span>
-            <Link to={`/jobs/${job.id}`}>{job.name}</Link>
+            <Link
+              to={`/jobs/${job.id}`}
+              state={navigationState(location, "Jobs")}
+            >
+              {job.name}
+            </Link>
             <code>job_{job.id.slice(0, 8)}</code>
           </span>
         </span>
@@ -336,6 +419,7 @@ export function JobsPage({ history = false }: { history?: boolean }) {
         <JobActions
           job={job}
           cancelling={cancel.isPending}
+          originLabel="Jobs"
           onCancel={() => {
             if (confirm(`Cancel ${job.name}?`)) cancel.mutate(job.id);
           }}
@@ -346,45 +430,84 @@ export function JobsPage({ history = false }: { history?: boolean }) {
 
   return (
     <main className="page jobs-page">
+      <ContextualBackLink
+        fallbackTo="/jobs"
+        fallbackLabel="Jobs"
+        contextualOnly
+      />
       <header className="page-title">
         <div>
-          <h1>{history ? "History" : "Jobs"}</h1>
-          <p>
-            {history
-              ? "Review completed and terminal job runs"
-              : "Search, filter, and monitor distributed jobs"}
-          </p>
+          <h1>Jobs</h1>
+          <p>Search, filter, and monitor distributed jobs</p>
         </div>
         <Link className="button" to="/create">
           <Plus size={18} />
           New Job
         </Link>
       </header>
-      <FilterBar onSubmit={(event) => event.preventDefault()}>
+      <FilterBar
+        onSubmit={(event) => {
+          event.preventDefault();
+          commitFilterForm(event.currentTarget);
+        }}
+      >
         <label className="search-field">
           <span className="sr-only">Search</span>
           <Search size={18} />
           <input
             aria-label="Search jobs"
+            name="jobSearch"
             value={searchText}
             onChange={(event) => setSearchText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && event.currentTarget.form) {
+                event.preventDefault();
+                commitFilterForm(event.currentTarget.form);
+              }
+            }}
             placeholder="Search jobs…"
           />
+        </label>
+        <label className="search-field worker-filter-field">
+          <span className="sr-only">Worker</span>
+          <Search size={18} />
+          <input
+            aria-label="Worker"
+            name="workerSearch"
+            type="search"
+            list="job-worker-options"
+            value={workerText}
+            onChange={(event) => setWorkerText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && event.currentTarget.form) {
+                event.preventDefault();
+                commitFilterForm(event.currentTarget.form);
+              }
+            }}
+            placeholder="Filter by worker…"
+          />
+          <datalist id="job-worker-options">
+            {workers.data?.map((worker) => (
+              <option key={worker.workerId} value={worker.workerName} />
+            ))}
+          </datalist>
         </label>
         <details className="filter-menu">
           <summary>
             Status
-            {selectedStatuses.length ? ` (${selectedStatuses.length})` : ""}
+            {selectedStatusCount ? ` (${selectedStatusCount})` : ""}
           </summary>
           <div>
             {statuses.map((status) => (
               <label key={status}>
                 <input
                   type="checkbox"
-                  checked={selectedStatuses.includes(status)}
+                  checked={status === "FAILED"
+                    ? selectedStatuses.some(item => item === "FAILED" || item === "DEAD_LETTER")
+                    : selectedStatuses.includes(status)}
                   onChange={() => toggleStatus(status)}
                 />
-                {status.replaceAll("_", " ")}
+                {statusLabel(status)}
               </label>
             ))}
           </div>
@@ -417,33 +540,22 @@ export function JobsPage({ history = false }: { history?: boolean }) {
             ))}
           </select>
         </label>
-        <div className="date-range">
+        <label className="created-date">
           <CalendarDays size={18} />
-          <label>
-            <span className="sr-only">Created from</span>
-            <input
-              aria-label="Created from"
-              type="date"
-              value={params.get("from") ?? ""}
-              onChange={(event) => change("from", event.target.value)}
-            />
-          </label>
-          <span>–</span>
-          <label>
-            <span className="sr-only">Created to</span>
-            <input
-              aria-label="Created to"
-              type="date"
-              value={params.get("to") ?? ""}
-              onChange={(event) => change("to", event.target.value)}
-            />
-          </label>
-        </div>
+          <span className="sr-only">Created</span>
+          <input
+            aria-label="Created"
+            type="date"
+            value={params.get("created") ?? ""}
+            onChange={(event) => change("created", event.target.value)}
+          />
+        </label>
         <button
           className="clear-filters"
           type="button"
           onClick={() => {
             setSearchText("");
+            setWorkerText("");
             setParams(new URLSearchParams());
           }}
         >
@@ -462,7 +574,7 @@ export function JobsPage({ history = false }: { history?: boolean }) {
           rows={data.items}
           columns={columns}
           rowKey={(job) => job.id}
-          caption={history ? "Terminal job history" : "Jobs"}
+          caption="Jobs"
         />
       )}
       <div className="table-footer">
@@ -485,5 +597,3 @@ export function JobsPage({ history = false }: { history?: boolean }) {
     </main>
   );
 }
-
-export const HistoryPage = () => <JobsPage history />;

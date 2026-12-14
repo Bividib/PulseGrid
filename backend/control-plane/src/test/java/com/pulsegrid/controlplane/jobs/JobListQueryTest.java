@@ -37,7 +37,20 @@ class JobListQueryTest {
         assertThat(query.offset()).isEqualTo(214_748_364_700L);
     }
 
+    @Test
+    void normalizesAndBoundsWorkerSearch() {
+        JobListQuery query = new JobListQuery(
+                null, List.of(), null, null, "  worker-am  ", null,
+                null, null, 0, 25, "createdAt,desc");
+
+        assertThat(query.workerName()).isEqualTo("worker-am");
+        assertThatThrownBy(() -> new JobListQuery(
+                null, List.of(), null, null, "x".repeat(101), null,
+                null, null, 0, 25, "createdAt,desc"))
+                .isInstanceOf(BadRequestException.class);
+    }
+
     private JobListQuery query(List<String> statuses, int page, int size, String sort) {
-        return new JobListQuery(null, statuses, null, null, null, null, page, size, sort);
+        return new JobListQuery(null, statuses, null, null, null, null, null, null, page, size, sort);
     }
 }

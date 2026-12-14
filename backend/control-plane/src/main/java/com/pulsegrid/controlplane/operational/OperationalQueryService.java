@@ -47,7 +47,7 @@ public class OperationalQueryService {
                 SELECT count(*) FILTER (WHERE status='HEALTHY'), count(*) FROM clusters
                 """, new MapSqlParameterSource(), (rs, row) -> new long[] { rs.getLong(1), rs.getLong(2) });
         long[] workers = jdbc.queryForObject("""
-                SELECT count(*) FILTER (WHERE status='HEALTHY' AND last_seen_at >= now() - interval '30 seconds'), count(*)
+                SELECT count(*) FILTER (WHERE status='READY' AND last_seen_at >= now() - interval '30 seconds'), count(*)
                 FROM workers
                 """, new MapSqlParameterSource(), (rs, row) -> new long[] { rs.getLong(1), rs.getLong(2) });
         return new DashboardSummary(

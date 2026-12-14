@@ -14,6 +14,9 @@ public record AttemptStartedEvent(
         int assignmentGeneration,
         String fencingToken,
         String executionId,
+        String stdoutPath,
+        String stderrPath,
+        String artifactDir,
         Instant startedAt
 ) {
     public AttemptStartedEvent {
@@ -21,6 +24,9 @@ public record AttemptStartedEvent(
                 jobId, attemptId, attemptNumber, workerId, workerName, region, assignmentGeneration, fencingToken
         );
         executionId = requireText(executionId, "executionId");
+        stdoutPath = optionalText(stdoutPath);
+        stderrPath = optionalText(stderrPath);
+        artifactDir = optionalText(artifactDir);
         Objects.requireNonNull(startedAt, "startedAt");
     }
 
@@ -50,5 +56,9 @@ public record AttemptStartedEvent(
             throw new IllegalArgumentException(field + " must not be blank.");
         }
         return value;
+    }
+
+    private static String optionalText(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 }

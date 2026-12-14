@@ -25,7 +25,7 @@ public class PulseGridTransitionMetrics {
     private static final Set<String> JOB_POLICIES = Set.of(
             "fifo", "priority-aging", "shortest-job-first", "least-slack"
     );
-    private static final Set<String> CLUSTER_POLICIES = Set.of("best-fit");
+    private static final Set<String> CLUSTER_POLICIES = Set.of("best-fit", "spread");
     private static final Set<String> LOCAL_POLICIES = Set.of("least-loaded", "best-fit", "spread");
 
     private final MeterRegistry registry;

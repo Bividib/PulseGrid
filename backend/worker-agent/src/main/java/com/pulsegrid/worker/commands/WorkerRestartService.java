@@ -10,6 +10,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Service
 public class WorkerRestartService {
     public static final int RESTART_EXIT_CODE = 42;
+    private static final long NON_SYNCHRONIZED_ACK_GRACE_MILLIS = 250L;
 
     private final Runnable restartProcess;
 
@@ -26,16 +27,36 @@ public class WorkerRestartService {
     }
 
     public void restartAfterAcknowledgement() {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            throw new IllegalStateException("Worker restart requires an active JMS transaction.");
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    scheduleRestart(0L);
+                }
+            });
+            return;
         }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                Thread thread = new Thread(restartProcess, "pulsegrid-worker-restart");
-                thread.setDaemon(false);
-                thread.start();
+
+        // Some JMS providers perform the local session commit after the listener returns
+        // without exposing Spring transaction synchronization. Give that acknowledgement
+        // boundary time to complete before terminating the process, otherwise the restart
+        // command is redelivered forever and the operation remains RUNNING.
+        scheduleRestart(NON_SYNCHRONIZED_ACK_GRACE_MILLIS);
+    }
+
+    private void scheduleRestart(long delayMillis) {
+        Thread thread = new Thread(() -> {
+            if (delayMillis > 0) {
+                try {
+                    Thread.sleep(delayMillis);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
             }
-        });
+            restartProcess.run();
+        }, "pulsegrid-worker-restart");
+        thread.setDaemon(false);
+        thread.start();
     }
 }

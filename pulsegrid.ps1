@@ -22,13 +22,32 @@ $TranscriptStarted = $false
 $StartedThisRun = [System.Collections.Generic.List[string]]::new()
 $ContainersStartedThisRun = $false
 
-$Workers = @(
-    @{ Id = "20000000-0000-0000-0000-000000000001"; Name = "worker-eu-a"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
-    @{ Id = "20000000-0000-0000-0000-000000000002"; Name = "worker-eu-b"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
-    @{ Id = "20000000-0000-0000-0000-000000000003"; Name = "worker-eu-c"; Region = "eu"; Cpu = "2"; MemoryMb = "2048" },
-    @{ Id = "20000000-0000-0000-0000-000000000004"; Name = "worker-am-a"; Region = "am"; Cpu = "2"; MemoryMb = "2048" },
-    @{ Id = "20000000-0000-0000-0000-000000000005"; Name = "worker-am-b"; Region = "am"; Cpu = "2"; MemoryMb = "2048" }
-)
+$TopologyPath = if ($env:PULSEGRID_LOCAL_TOPOLOGY_PATH) {
+    [IO.Path]::GetFullPath((Join-Path $Root $env:PULSEGRID_LOCAL_TOPOLOGY_PATH))
+} else {
+    Join-Path $Root "config\local-topology.json"
+}
+
+function Read-LocalWorkers {
+    if (-not (Test-Path -LiteralPath $TopologyPath)) {
+        throw "Local topology configuration was not found at '$TopologyPath'."
+    }
+    $topology = Get-Content -LiteralPath $TopologyPath -Raw | ConvertFrom-Json
+    $regions = @{}
+    foreach ($cluster in $topology.clusters) { $regions[[string]$cluster.id] = [string]$cluster.region }
+    return @($topology.workers | Where-Object { $_.active } | ForEach-Object {
+        @{
+            Id = [string]$_.id
+            Name = [string]$_.name
+            Region = $regions[[string]$_.clusterId]
+            Cpu = [string]$_.cpu
+            MemoryMb = [string]$_.memoryMb
+            VramMb = [string]$_.vramMb
+        }
+    })
+}
+
+$Workers = Read-LocalWorkers
 
 function Initialize-Runtime {
     New-Item -ItemType Directory -Force -Path $PidDir, $LogDir | Out-Null
@@ -189,7 +208,10 @@ function Assert-CleanStartState {
     $running = @()
     foreach ($name in $names) {
         $recordedPid = Get-RecordedPid $name
-        if ($recordedPid -and (Test-PidRunning $recordedPid)) { $running += "$name (PID $recordedPid)" }
+        if ($recordedPid -and (Test-PidRunning $recordedPid) -and
+                (Test-RecordedProcessIdentity -Name $name -ProcessId $recordedPid)) {
+            $running += "$name (PID $recordedPid)"
+        }
     }
     if ($running.Count) {
         throw "PulseGrid already has managed processes running: $($running -join ', '). Use './pulsegrid.ps1 restart' or stop it first."
@@ -205,6 +227,11 @@ function Assert-CleanStartState {
 function Get-PidFile {
     param([string] $Name)
     Join-Path $PidDir "$Name.pid"
+}
+
+function Get-PidStartFile {
+    param([string] $Name)
+    Join-Path $PidDir "$Name.pid.started"
 }
 
 function Get-LogFile {
@@ -256,7 +283,8 @@ function Assert-PortAvailable {
     }
 
     $recordedPid = Get-RecordedPid $ServiceName
-    if ($recordedPid -and $recordedPid -eq $listeningProcessId) {
+    if ($recordedPid -and $recordedPid -eq $listeningProcessId -and
+            (Test-RecordedProcessIdentity -Name $ServiceName -ProcessId $recordedPid)) {
         return
     }
 
@@ -303,6 +331,25 @@ function Get-RecordedPid {
     return [int] $raw
 }
 
+function Test-RecordedProcessIdentity {
+    param(
+        [string] $Name,
+        [int] $ProcessId
+    )
+
+    $startedFile = Get-PidStartFile $Name
+    if (-not (Test-Path -LiteralPath $startedFile)) { return $false }
+    $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if (-not $process) { return $false }
+    try {
+        $expected = [DateTimeOffset]::Parse((Get-Content -LiteralPath $startedFile -Raw).Trim())
+        $actual = [DateTimeOffset]$process.StartTime.ToUniversalTime()
+        return $actual -eq $expected
+    } catch {
+        return $false
+    }
+}
+
 function Stop-ProcessTree {
     param([int] $RootPid)
 
@@ -327,16 +374,19 @@ function Start-ManagedProcess {
     )
 
     $existingPid = Get-RecordedPid $Name
-    if ($existingPid -and (Test-PidRunning $existingPid)) {
+    if ($existingPid -and (Test-PidRunning $existingPid) -and
+            (Test-RecordedProcessIdentity -Name $Name -ProcessId $existingPid)) {
         Write-Host "$Name is already running with PID $existingPid"
         return
     }
 
     $pidFile = Get-PidFile $Name
+    $pidStartFile = Get-PidStartFile $Name
     $stdout = Get-LogFile $Name "out"
     $stderr = Get-LogFile $Name "err"
 
     Remove-Item -LiteralPath $pidFile -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $pidStartFile -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $stdout, $stderr -ErrorAction SilentlyContinue
 
     $previousEnvironment = @{}
@@ -362,6 +412,7 @@ function Start-ManagedProcess {
     }
 
     Set-Content -LiteralPath $pidFile -Value $process.Id
+    Set-Content -LiteralPath $pidStartFile -Value $process.StartTime.ToUniversalTime().ToString("o")
     $script:StartedThisRun.Add($Name)
     Write-Host "Started $Name with PID $($process.Id)"
 }
@@ -375,7 +426,8 @@ function Wait-ForManagedProcess {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     do {
         $processId = Get-RecordedPid $Name
-        if (-not $processId -or -not (Test-PidRunning $processId)) {
+        if (-not $processId -or -not (Test-PidRunning $processId) -or
+                -not (Test-RecordedProcessIdentity -Name $Name -ProcessId $processId)) {
             $stderr = Get-LogFile $Name "err"
             $details = if (Test-Path -LiteralPath $stderr) { (Get-Content -LiteralPath $stderr -Tail 40) -join [Environment]::NewLine } else { "No stderr log was produced." }
             throw "$Name exited during startup.`n$details"
@@ -389,7 +441,8 @@ function Wait-ForManagedProcess {
 function Assert-AllStartedProcessesRunning {
     foreach ($name in $script:StartedThisRun) {
         $processId = Get-RecordedPid $name
-        if (-not $processId -or -not (Test-PidRunning $processId)) {
+        if (-not $processId -or -not (Test-PidRunning $processId) -or
+                -not (Test-RecordedProcessIdentity -Name $name -ProcessId $processId)) {
             $stderr = Get-LogFile $name "err"
             $details = if (Test-Path -LiteralPath $stderr) { (Get-Content -LiteralPath $stderr -Tail 40) -join [Environment]::NewLine } else { "No stderr log was produced." }
             throw "$name did not survive the complete startup sequence.`n$details"
@@ -421,15 +474,20 @@ function Stop-ManagedProcess {
 
     $recordedPid = Get-RecordedPid $Name
     $pidFile = Get-PidFile $Name
+    $pidStartFile = Get-PidStartFile $Name
 
-    if ($recordedPid -and (Test-PidRunning $recordedPid)) {
+    if ($recordedPid -and (Test-PidRunning $recordedPid) -and
+            (Test-RecordedProcessIdentity -Name $Name -ProcessId $recordedPid)) {
         Stop-ProcessTree -RootPid $recordedPid
         Write-Host "Stopped $Name"
+    } elseif ($recordedPid -and (Test-PidRunning $recordedPid)) {
+        Write-Warning "Ignored stale PID record for $Name because PID $recordedPid belongs to a different process instance."
     } else {
         Write-Host "$Name was not running"
     }
 
     Remove-Item -LiteralPath $pidFile -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $pidStartFile -ErrorAction SilentlyContinue
 }
 
 function Wait-ForPostgres {
@@ -580,8 +638,13 @@ function Start-Stack {
         "PULSEGRID_SCHEDULER_CLUSTER_POLICY",
         "PULSEGRID_SCHEDULER_LOCAL_POLICY",
         "PULSEGRID_EXECUTION_ALLOWED_IMAGE_PATTERNS",
-        "PULSEGRID_ACTUATOR_PROMETHEUS_ENABLED"
+        "PULSEGRID_ACTUATOR_PROMETHEUS_ENABLED",
+        "SOLACE_ADMIN_PASSWORD"
     )
+    $controlPlaneEnvironment["PULSEGRID_LOCAL_TOPOLOGY_PATH"] = $TopologyPath
+    $controlPlaneEnvironment["PULSEGRID_WORKER_JAR_PATH"] = $workerJar
+    $controlPlaneEnvironment["PULSEGRID_RUNTIME_DIRECTORY"] = $RuntimeDir
+    $controlPlaneEnvironment["PULSEGRID_LOCAL_RUNTIME_MANAGEMENT_ENABLED"] = "true"
     $workerEnvironment = Get-ChildEnvironment -DotEnv $dotEnv -Names @(
         "PULSEGRID_EXECUTION_ALLOWED_IMAGE_PATTERNS"
     )
@@ -613,6 +676,7 @@ Remove-Item Env:DEBUG -ErrorAction SilentlyContinue
 `$env:CLUSTER_REGION = '$($worker.Region)'
 `$env:WORKER_CPU = '$($worker.Cpu)'
 `$env:WORKER_MEMORY_MB = '$($worker.MemoryMb)'
+`$env:WORKER_VRAM_MB = '$($worker.VramMb)'
 `$env:SOLACE_HOST = 'tcp://localhost:55555'
 `$env:SOLACE_VPN = 'pulsegrid'
 `$env:SOLACE_USERNAME = 'pulsegrid-worker'
@@ -697,7 +761,8 @@ function Show-Status {
     $names = @("control-plane", "frontend") + ($Workers | ForEach-Object { $_.Name })
     foreach ($name in $names) {
         $recordedPid = Get-RecordedPid $name
-        if ($recordedPid -and (Test-PidRunning $recordedPid)) {
+        if ($recordedPid -and (Test-PidRunning $recordedPid) -and
+                (Test-RecordedProcessIdentity -Name $name -ProcessId $recordedPid)) {
             Write-Host ("{0,-16} running  PID {1}" -f $name, $recordedPid)
         } else {
             Write-Host ("{0,-16} stopped" -f $name)

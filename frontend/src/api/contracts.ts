@@ -92,6 +92,9 @@ export type Cluster = {
   availableCpu?: number;
   availableMemoryMb?: number;
   availableVramMb?: number | null;
+  workerTotalCpu?: number;
+  workerTotalMemoryMb?: number;
+  workerTotalVramMb?: number | null;
   queueDepth: number;
   healthyWorkerCount: number;
   runningAttemptCount: number;
@@ -119,6 +122,171 @@ export type Worker = {
   heartbeatSequence?: number;
   totalVramMb?: number | null;
   availableVramMb?: number | null;
+  activeAttempts?: WorkerActiveAttempt[];
+  physicalCpuPercent?: number;
+  physicalMemoryUsedMb?: number;
+  sessionStartedAt?: string | null;
+  systemInformation?: WorkerSystemInformation | null;
+};
+export type WorkerActiveAttempt = {
+  jobId: string;
+  attemptId: string;
+  attemptNumber: number;
+  executionId?: string | null;
+  image: string;
+  requestedCpu: number;
+  requestedMemoryMb: number;
+  requestedVramMb?: number | null;
+  startedAt?: string | null;
+};
+export type WorkerSystemInformation = {
+  hostname: string;
+  ipAddress: string;
+  operatingSystem: string;
+  operatingSystemVersion: string;
+  kernelVersion: string;
+  architecture: string;
+  javaVersion: string;
+  dockerVersion: string;
+  agentVersion: string;
+};
+export type WorkerJob = {
+  id: string;
+  name: string;
+  status: string;
+  attemptNumber: number;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  attemptId: string;
+  containerId?: string | null;
+};
+export type WorkerDetail = {
+  worker: Worker;
+  clusterName: string;
+  displayLabel: string;
+  notes: string;
+  routingEnabled: boolean;
+  startOnBoot: boolean;
+  tags: Record<string, string>;
+  recentJobs: WorkerJob[];
+  availability24hPercent: number;
+  processRunning: boolean;
+};
+export type ConfigurationActivityItem = {
+  activityId: string;
+  type: string;
+  description: string;
+  actor: string;
+  createdAt: string;
+};
+export type ConfigurationActivityPage = {
+  items: ConfigurationActivityItem[];
+  page: number;
+  size: number;
+  totalItems: number;
+  totalPages: number;
+  query: string;
+};
+export type WorkerActivity = ConfigurationActivityItem;
+export type WorkerConfiguration = {
+  workerId: string;
+  workerName: string;
+  displayLabel: string;
+  notes: string;
+  clusterId: string;
+  clusterName: string;
+  region: string;
+  routingEnabled: boolean;
+  startOnBoot: boolean;
+  tags: Record<string, string>;
+  activity: WorkerActivity[];
+};
+export type WorkerLogTail = { stdout: string[]; stderr: string[] };
+export type MetricSeries = {
+  scopeType: string;
+  scopeId: string;
+  metric: string;
+  resolutionSeconds: number;
+  from: string;
+  to: string;
+  points: Array<{ at: string; value: number; samples: number }>;
+};
+export type ClusterQueueItem = {
+  id: string;
+  name: string;
+  priority: number;
+  queuedAt?: string | null;
+  waitSeconds: number;
+  requestedCpu: number;
+  requestedMemoryMb: number;
+  jobType: string;
+};
+export type ClusterQueuePage = {
+  items: ClusterQueueItem[];
+  page: number;
+  size: number;
+  totalItems: number;
+  totalPages: number;
+  sort: string;
+};
+export type ClusterPerformance = {
+  from: string;
+  to: string;
+  selectedMetric: string;
+  summary: {
+    averageWaitSeconds: number;
+    throughputJobsPerMinute: number;
+    averageExecutionSeconds: number;
+    averageTimeToStartSeconds: number;
+    retryRatePercent: number;
+  };
+  points: Array<{ at: string; value: number }>;
+  peak: number;
+  latest: number;
+  changePercent: number;
+};
+export type ClusterConfiguration = {
+  cluster: {
+    clusterId: string;
+    name: string;
+    region: string;
+    description: string;
+    cpu: number;
+    memoryMb: number;
+    vramMb: number;
+    createdAt: string;
+    updatedAt: string;
+  };
+  workers: Array<{
+    workerId: string;
+    name: string;
+    status: string;
+    stale: boolean;
+    cpu: number;
+    memoryMb: number;
+    vramMb: number;
+    notes: string;
+    routingEnabled: boolean;
+    busy: boolean;
+  }>;
+  capacity: {
+    cpu: number;
+    memoryMb: number;
+    vramMb: number;
+    allocatedCpu: number;
+    allocatedMemoryMb: number;
+    allocatedVramMb: number;
+    remainingCpu: number;
+    remainingMemoryMb: number;
+    remainingVramMb: number;
+  };
+  activity: Array<{
+    activityId: string;
+    type: string;
+    description: string;
+    actor: string;
+    createdAt: string;
+  }>;
 };
 export type Settings = {
   defaultPreferredRegion: string | null;

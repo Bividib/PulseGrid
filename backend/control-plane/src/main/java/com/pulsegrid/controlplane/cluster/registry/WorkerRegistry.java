@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @Component
 public class WorkerRegistry {
     private final Map<UUID, WorkerSnapshot> workers = new ConcurrentHashMap<>();
+    private final Map<UUID, WorkerRuntimeTelemetry> telemetry = new ConcurrentHashMap<>();
     private final Map<UUID, RestartFence> restartFences = new ConcurrentHashMap<>();
     private final WorkerRegistryProperties properties;
     private final Clock clock;
@@ -40,10 +41,10 @@ public class WorkerRegistry {
 
         for (UUID curUuid : workers.keySet()) {
             workers.computeIfPresent(curUuid, (uuid, snapshot) -> {
-                if (snapshot.status() == WorkerStatus.HEALTHY
+                if (expectsHeartbeat(snapshot.status())
                         && snapshot.receivedAt() != null
                         && isStale(snapshot, now)) {
-                    WorkerSnapshot newSnapshot = WorkerSnapshot.withStatus(snapshot, WorkerStatus.SUSPECT);
+                    WorkerSnapshot newSnapshot = WorkerSnapshot.withStatus(snapshot, WorkerStatus.UNKNOWN);
                     stale.add(newSnapshot);
                     return newSnapshot;
                 }
@@ -70,20 +71,19 @@ public class WorkerRegistry {
             boolean currentSessionActive = current.workerSessionId() != null && !isStale(current, receivedAt);
             boolean replacementForRestart = restartFence != null
                     && !java.util.Objects.equals(event.workerSessionId(), restartFence.baselineSessionId());
-            if ((!sameSession && currentSessionActive && !replacementForRestart)
+            boolean startingReplacement = current.status() == WorkerStatus.STARTING;
+            if ((!sameSession && currentSessionActive && !replacementForRestart && !startingReplacement)
                     || (sameSession && event.heartbeatSequence() <= current.heartbeatSequence())) {
                 result.set(WorkerRegistryUpdate.ignored(current));
                 return current;
             }
 
-            WorkerStatus reportedStatus = WorkerStatus.valueOf(event.status());
+            WorkerStatus reportedStatus = normalizeReportedStatus(WorkerStatus.valueOf(event.status()));
             boolean heartbeatFromFencedSession = restartFence != null
                     && java.util.Objects.equals(event.workerSessionId(), restartFence.baselineSessionId());
-            WorkerStatus effectiveStatus = heartbeatFromFencedSession || current.status() == WorkerStatus.DRAINING
-                    ? WorkerStatus.DRAINING
-                    : reportedStatus;
+            WorkerStatus effectiveStatus = heartbeatStatus(current, event, reportedStatus,
+                    heartbeatFromFencedSession, replacementForRestart);
             if (replacementForRestart) {
-                effectiveStatus = reportedStatus;
                 restartFences.remove(workerId, restartFence);
             }
             WorkerSnapshot updated = new WorkerSnapshot(
@@ -105,6 +105,9 @@ public class WorkerRegistry {
                     event.observedAt(),
                     receivedAt
             );
+            telemetry.put(workerId, new WorkerRuntimeTelemetry(
+                    event.activeAttempts(), event.physicalCpuPercent(), event.physicalMemoryUsedMb(),
+                    event.sessionStartedAt(), event.systemInformation()));
             result.set(new WorkerRegistryUpdate(true, current.status() != effectiveStatus, updated));
             return updated;
         });
@@ -118,7 +121,7 @@ public class WorkerRegistry {
                 throw new IllegalArgumentException("Unknown worker " + workerId + ".");
             }
             restartFences.put(workerId, new RestartFence(baselineSessionId, current.status()));
-            return WorkerSnapshot.withStatus(current, WorkerStatus.DRAINING);
+            return WorkerSnapshot.withStatus(current, WorkerStatus.RESTART_QUEUED);
         });
     }
 
@@ -168,6 +171,7 @@ public class WorkerRegistry {
     }
 
     private WorkerView view(WorkerSnapshot snapshot, Instant now) {
+        WorkerRuntimeTelemetry runtime = telemetry.getOrDefault(snapshot.workerId(), WorkerRuntimeTelemetry.empty());
         return new WorkerView(
                 snapshot.workerId(),
                 snapshot.workerSessionId(),
@@ -186,7 +190,12 @@ public class WorkerRegistry {
                 snapshot.runningAttemptId() != null,
                 snapshot.tags(),
                 snapshot.observedAt(),
-                snapshot.receivedAt()
+                snapshot.receivedAt(),
+                runtime.activeAttempts(),
+                runtime.physicalCpuPercent(),
+                runtime.physicalMemoryUsedMb(),
+                runtime.sessionStartedAt(),
+                runtime.systemInformation()
         );
     }
 
@@ -223,6 +232,94 @@ public class WorkerRegistry {
             return available != null && available != 0;
         }
         return available == null || available < 0 || available > total;
+    }
+
+    public void addConfigured(ConfiguredWorker worker) {
+        WorkerSnapshot configured = WorkerSnapshot.configured(worker);
+        WorkerSnapshot previous = workers.putIfAbsent(worker.workerId(), configured);
+        if (previous != null) {
+            throw new IllegalArgumentException("Worker " + worker.workerName() + " is already registered.");
+        }
+    }
+
+    public void retire(UUID workerId) {
+        WorkerSnapshot worker = get(workerId);
+        if (worker.runningAttemptId() != null) {
+            throw new IllegalStateException("A worker with an active attempt cannot be removed.");
+        }
+        workers.remove(workerId);
+        telemetry.remove(workerId);
+        restartFences.remove(workerId);
+    }
+
+    public WorkerSnapshot setRoutingEnabled(UUID workerId, boolean enabled) {
+        return workers.compute(workerId, (id, current) -> {
+            if (current == null) throw new IllegalArgumentException("Unknown worker " + workerId + ".");
+            WorkerStatus status = enabled ? WorkerStatus.STARTING : WorkerStatus.DRAINING;
+            return WorkerSnapshot.withStatus(current, status);
+        });
+    }
+
+    public void markOffline(UUID workerId) {
+        workers.compute(workerId, (id, current) -> {
+            if (current == null) throw new IllegalArgumentException("Unknown worker " + workerId + ".");
+            return WorkerSnapshot.withStatus(current, WorkerStatus.OFFLINE);
+        });
+    }
+
+    public void markStarting(UUID workerId) {
+        workers.compute(workerId, (id, current) -> {
+            if (current == null) throw new IllegalArgumentException("Unknown worker " + workerId + ".");
+            return WorkerSnapshot.withStatus(current, WorkerStatus.STARTING);
+        });
+    }
+
+    public void markKilling(UUID workerId) {
+        workers.compute(workerId, (id, current) -> {
+            if (current == null) throw new IllegalArgumentException("Unknown worker " + workerId + ".");
+            return WorkerSnapshot.withStatus(current, WorkerStatus.KILLING);
+        });
+    }
+
+    public void markKilled(UUID workerId) {
+        workers.compute(workerId, (id, current) -> {
+            if (current == null) throw new IllegalArgumentException("Unknown worker " + workerId + ".");
+            return WorkerSnapshot.withStatus(current, WorkerStatus.KILLED);
+        });
+    }
+
+    public void markUnknown(UUID workerId) {
+        workers.compute(workerId, (id, current) -> {
+            if (current == null) throw new IllegalArgumentException("Unknown worker " + workerId + ".");
+            return WorkerSnapshot.withStatus(current, WorkerStatus.UNKNOWN);
+        });
+    }
+
+    private WorkerStatus heartbeatStatus(WorkerSnapshot current, WorkerHeartbeatEvent event,
+                                         WorkerStatus reportedStatus, boolean heartbeatFromFencedSession,
+                                         boolean replacementForRestart) {
+        if (replacementForRestart) return reportedStatus;
+        if (heartbeatFromFencedSession) return WorkerStatus.RESTARTING;
+        return switch (current.status()) {
+            case DRAINING -> event.activeAttempts().isEmpty() && event.runningAttemptId() == null
+                    ? WorkerStatus.DRAINED : WorkerStatus.DRAINING;
+            case DRAINED -> WorkerStatus.DRAINED;
+            case RESTART_QUEUED, RESTARTING -> WorkerStatus.RESTARTING;
+            case KILLING, KILLED, OFFLINE -> current.status();
+            default -> reportedStatus;
+        };
+    }
+
+    private WorkerStatus normalizeReportedStatus(WorkerStatus reported) {
+        return switch (reported) {
+            case HEALTHY, REGISTERED, SUSPECT -> WorkerStatus.READY;
+            default -> reported;
+        };
+    }
+
+    private boolean expectsHeartbeat(WorkerStatus status) {
+        return status != WorkerStatus.UNKNOWN && status != WorkerStatus.KILLED && status != WorkerStatus.OFFLINE
+                && status != WorkerStatus.KILLING;
     }
 
     private record RestartFence(UUID baselineSessionId, WorkerStatus previousStatus) {}

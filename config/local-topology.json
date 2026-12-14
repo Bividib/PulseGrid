@@ -1,0 +1,70 @@
+{
+  "clusters" : [ {
+    "id" : "10000000-0000-0000-0000-000000000001",
+    "name" : "Europe Local Cluster",
+    "region" : "eu",
+    "description" : "Primary local cluster for workloads in the European region.",
+    "cpu" : 6,
+    "memoryMb" : 6144,
+    "vramMb" : 0
+  }, {
+    "id" : "10000000-0000-0000-0000-000000000002",
+    "name" : "Americas Local Cluster",
+    "region" : "am",
+    "description" : "Primary local cluster for workloads in the Americas region.",
+    "cpu" : 4,
+    "memoryMb" : 4096,
+    "vramMb" : 0
+  } ],
+  "workers" : [ {
+    "id" : "20000000-0000-0000-0000-000000000001",
+    "clusterId" : "10000000-0000-0000-0000-000000000001",
+    "name" : "worker-eu-a",
+    "cpu" : 2,
+    "memoryMb" : 2048,
+    "vramMb" : 0,
+    "notes" : "",
+    "routingEnabled" : true,
+    "active" : true
+  }, {
+    "id" : "20000000-0000-0000-0000-000000000002",
+    "clusterId" : "10000000-0000-0000-0000-000000000001",
+    "name" : "worker-eu-b",
+    "cpu" : 2,
+    "memoryMb" : 2048,
+    "vramMb" : 0,
+    "notes" : "",
+    "routingEnabled" : true,
+    "active" : true
+  }, {
+    "id" : "20000000-0000-0000-0000-000000000003",
+    "clusterId" : "10000000-0000-0000-0000-000000000001",
+    "name" : "worker-eu-c",
+    "cpu" : 2,
+    "memoryMb" : 2048,
+    "vramMb" : 0,
+    "notes" : "",
+    "routingEnabled" : true,
+    "active" : true
+  }, {
+    "id" : "20000000-0000-0000-0000-000000000004",
+    "clusterId" : "10000000-0000-0000-0000-000000000002",
+    "name" : "worker-am-a",
+    "cpu" : 2,
+    "memoryMb" : 2048,
+    "vramMb" : 0,
+    "notes" : "",
+    "routingEnabled" : true,
+    "active" : true
+  }, {
+    "id" : "20000000-0000-0000-0000-000000000005",
+    "clusterId" : "10000000-0000-0000-0000-000000000002",
+    "name" : "worker-am-b",
+    "cpu" : 2,
+    "memoryMb" : 2048,
+    "vramMb" : 0,
+    "notes" : "",
+    "routingEnabled" : false,
+    "active" : true
+  } ]
+}

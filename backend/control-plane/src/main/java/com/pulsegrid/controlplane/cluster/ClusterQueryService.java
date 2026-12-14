@@ -49,6 +49,7 @@ public class ClusterQueryService implements ClusterReader {
         return new ClusterView(rs.getObject("id",UUID.class),rs.getString("name"),rs.getString("region"),ClusterStatus.valueOf(rs.getString("status")),
                 rs.getObject("total_cpu",Integer.class),rs.getObject("total_memory_mb",Integer.class),rs.getObject("total_vram_mb",Integer.class),
                 integer(capacity,"available_cpu"),integer(capacity,"available_memory_mb"),integer(capacity,"available_vram_mb"),
+                integer(capacity,"worker_total_cpu"),integer(capacity,"worker_total_memory_mb"),integer(capacity,"worker_total_vram_mb"),
                 value(capacity,"queue_depth"),value(capacity,"healthy_workers"),value(capacity,"running_attempts"),rs.getInt("worker_count"),
                 report,report==null||report.plusSeconds(ttlSeconds).isBefore(java.time.Instant.now()),jsonb.readStringMap(rs.getString("tags")));
     }

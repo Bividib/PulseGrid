@@ -41,6 +41,8 @@ class ClusterCapacityReporterTest {
 
         ArgumentCaptor<ClusterCapacitySnapshot> snapshot = ArgumentCaptor.forClass(ClusterCapacitySnapshot.class);
         verify(repository).persist(snapshot.capture(), org.mockito.Mockito.eq(NOW));
+        assertThat(snapshot.getValue().workerTotalCpu()).isEqualTo(4);
+        assertThat(snapshot.getValue().workerTotalMemoryMb()).isEqualTo(4096);
         assertThat(snapshot.getValue().availableCpu()).isEqualTo(3);
         assertThat(snapshot.getValue().availableMemoryMb()).isEqualTo(3584);
         assertThat(snapshot.getValue().healthyWorkers()).isEqualTo(2);

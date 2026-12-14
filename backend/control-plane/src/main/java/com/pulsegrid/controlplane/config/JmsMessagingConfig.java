@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jms.annotation.EnableJms;
 import org.springframework.jms.config.DefaultJmsListenerContainerFactory;
+import org.springframework.jms.listener.DefaultMessageListenerContainer;
 import org.springframework.jms.connection.CachingConnectionFactory;
 import org.springframework.jms.core.JmsTemplate;
 import com.pulsegrid.common.messaging.SafeJmsListenerErrorHandler;
@@ -38,6 +39,10 @@ public class JmsMessagingConfig {
         connectionFactory.setReconnectRetries(-1);
         connectionFactory.setReconnectRetryWaitInMillis(3000);
         connectionFactory.setRespectTTL(true);
+        // Queue browsing completes asynchronously in the Solace provider. A bounded
+        // timeout lets the management API receive the full browse snapshot instead
+        // of observing an empty enumeration immediately after the flow starts.
+        connectionFactory.setBrowserTimeoutInMS(3000);
         connectionFactory.setDirectTransport(false);
         return connectionFactory;
     }
@@ -62,6 +67,9 @@ public class JmsMessagingConfig {
         factory.setPubSubDomain(false);
         factory.setSessionTransacted(true);
         factory.setConcurrency("1-3");
+        // Keep the transacted Solace consumers alive between receive cycles. Without an
+        // explicit cache level Spring repeatedly disconnects otherwise-idle consumers.
+        factory.setCacheLevel(DefaultMessageListenerContainer.CACHE_CONSUMER);
         factory.setRecoveryInterval(5000L);
         factory.setErrorHandler(new SafeJmsListenerErrorHandler());
         return factory;

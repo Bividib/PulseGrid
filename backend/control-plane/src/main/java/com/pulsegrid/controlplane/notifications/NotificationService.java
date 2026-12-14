@@ -63,18 +63,20 @@ public class NotificationService {
     public NotificationPage list(UUID userId, boolean unreadOnly, int page, int size) {
         int safePage=Math.max(0,page), safeSize=Math.min(Math.max(1,size),50); String unread=unreadOnly?" AND read_at IS NULL":"";
         MapSqlParameterSource parameters=new MapSqlParameterSource().addValue("userId",userId).addValue("limit",safeSize).addValue("offset",safePage*safeSize);
-        Long total=jdbc.queryForObject("SELECT count(*) FROM notifications WHERE user_id=:userId"+unread,parameters,Long.class);
-        Long unreadCount=jdbc.queryForObject("SELECT count(*) FROM notifications WHERE user_id=:userId AND read_at IS NULL",parameters,Long.class);
+        Long total=jdbc.queryForObject("SELECT count(*) FROM notifications WHERE user_id=:userId AND deleted_at IS NULL"+unread,parameters,Long.class);
+        Long unreadCount=jdbc.queryForObject("SELECT count(*) FROM notifications WHERE user_id=:userId AND deleted_at IS NULL AND read_at IS NULL",parameters,Long.class);
         List<NotificationItem> items=jdbc.query("""
                 SELECT id,job_id,category,title,message,read_at,created_at FROM notifications
-                WHERE user_id=:userId
+                WHERE user_id=:userId AND deleted_at IS NULL
                 """+unread+" ORDER BY created_at DESC,id DESC LIMIT :limit OFFSET :offset",parameters,(rs,row)->new NotificationItem(
                 rs.getObject(1,UUID.class),rs.getObject(2,UUID.class),rs.getString(3),rs.getString(4),rs.getString(5),instant(rs.getTimestamp(6)),instant(rs.getTimestamp(7))));
         long count=total==null?0:total; return new NotificationPage(items,safePage,safeSize,count,(int)Math.ceil((double)count/safeSize),unreadCount==null?0:unreadCount);
     }
 
-    @Transactional public void markRead(UUID userId, UUID id) { int changed=jdbc.update("UPDATE notifications SET read_at=coalesce(read_at,:now) WHERE id=:id AND user_id=:userId",new MapSqlParameterSource().addValue("now",Timestamp.from(clock.instant())).addValue("id",id).addValue("userId",userId)); if(changed==0)throw new NoSuchElementException("Notification was not found."); }
-    @Transactional public int markAllRead(UUID userId) { return jdbc.update("UPDATE notifications SET read_at=:now WHERE user_id=:userId AND read_at IS NULL",new MapSqlParameterSource().addValue("now",Timestamp.from(clock.instant())).addValue("userId",userId)); }
+    @Transactional public void markRead(UUID userId, UUID id) { int changed=jdbc.update("UPDATE notifications SET read_at=coalesce(read_at,:now) WHERE id=:id AND user_id=:userId AND deleted_at IS NULL",new MapSqlParameterSource().addValue("now",Timestamp.from(clock.instant())).addValue("id",id).addValue("userId",userId)); if(changed==0)throw new NoSuchElementException("Notification was not found."); }
+    @Transactional public int markAllRead(UUID userId) { return jdbc.update("UPDATE notifications SET read_at=:now WHERE user_id=:userId AND deleted_at IS NULL AND read_at IS NULL",new MapSqlParameterSource().addValue("now",Timestamp.from(clock.instant())).addValue("userId",userId)); }
+    @Transactional public void delete(UUID userId, UUID id) { int changed=jdbc.update("UPDATE notifications SET deleted_at=:now WHERE id=:id AND user_id=:userId AND deleted_at IS NULL",new MapSqlParameterSource().addValue("now",Timestamp.from(clock.instant())).addValue("id",id).addValue("userId",userId)); if(changed==0)throw new NoSuchElementException("Notification was not found."); }
+    @Transactional public int deleteAll(UUID userId) { return jdbc.update("UPDATE notifications SET deleted_at=:now WHERE user_id=:userId AND deleted_at IS NULL",new MapSqlParameterSource().addValue("now",Timestamp.from(clock.instant())).addValue("userId",userId)); }
     public Preferences preferences(UUID userId) { return jdbc.query("SELECT succeeded,failed,retrying,cancelled,administrative_operations FROM notification_preferences WHERE user_id=:id",new MapSqlParameterSource("id",userId),(rs,row)->new Preferences(rs.getBoolean(1),rs.getBoolean(2),rs.getBoolean(3),rs.getBoolean(4),rs.getBoolean(5))).stream().findFirst().orElse(new Preferences(true,true,true,true,true)); }
     @Transactional public Preferences preferences(UUID userId, Preferences value) { jdbc.update("""
             INSERT INTO notification_preferences(user_id,succeeded,failed,retrying,cancelled,administrative_operations)

@@ -41,7 +41,7 @@ public class UiProjectionService {
             case "attempt.lost" -> "Attempt was marked lost.";
             case "attempt.placement_rejected" -> "Placement was rejected.";
             case "job.retrying" -> "Job will retry when its backoff delay expires.";
-            case "job.dead_lettered" -> "Job moved to the dead letter state.";
+            case "job.dead_lettered" -> "Job failed after exhausting its retry allowance.";
             default -> row.eventType();
         };
     }

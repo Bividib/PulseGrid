@@ -45,7 +45,8 @@ class WorkerRunCommandServiceTest {
 
         service.accept(command);
 
-        verify(publisher).publishStarted(eq(command), eq("execution-1"), eq(NOW));
+        verify(publisher).publishStarted(
+                eq(command), any(AttemptArtifactPaths.class), eq("execution-1"), eq(NOW));
         verify(publisher).publishCompleted(eq(command), any(AttemptArtifactPaths.class), eq(NOW.plusSeconds(2)));
         verify(publisher, never()).publishFailed(any(), any(), any(), any(), any());
     }
@@ -102,7 +103,8 @@ class WorkerRunCommandServiceTest {
 
         service.accept(command);
 
-        verify(publisher).publishStarted(eq(command), eq("execution-1"), eq(NOW));
+        verify(publisher).publishStarted(
+                eq(command), any(AttemptArtifactPaths.class), eq("execution-1"), eq(NOW));
         verify(publisher).publishFailed(
                 eq(command),
                 any(AttemptArtifactPaths.class),
@@ -125,7 +127,8 @@ class WorkerRunCommandServiceTest {
         taskExecutor.runQueuedTask();
 
         org.assertj.core.api.Assertions.assertThat(executor.cancelCount()).isEqualTo(1);
-        verify(publisher).publishStarted(eq(command), eq("execution-1"), eq(NOW));
+        verify(publisher).publishStarted(
+                eq(command), any(AttemptArtifactPaths.class), eq("execution-1"), eq(NOW));
         verify(publisher).publishCancelled(
                 eq(command),
                 any(AttemptArtifactPaths.class),

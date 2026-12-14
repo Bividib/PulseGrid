@@ -29,6 +29,7 @@ public class JdbcConfiguredWorkerCatalog implements ConfiguredWorkerCatalog {
                        w.total_cpu, w.total_memory_mb, w.total_vram_mb, w.tags::text
                 FROM workers w
                 JOIN clusters c ON c.id = w.cluster_id
+                WHERE w.retired_at IS NULL
                 ORDER BY c.region, w.name
                 """,
                 (resultSet, rowNumber) -> new ConfiguredWorker(

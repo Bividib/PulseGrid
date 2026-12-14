@@ -7,9 +7,18 @@ export const qk = {
   events: (id: string) => ["events", id] as const,
   clusters: ["clusters"] as const,
   cluster: (id: string) => ["cluster", id] as const,
+  clusterConfiguration: (id: string) => ["cluster", id, "configuration"] as const,
   workers: ["workers"] as const,
   worker: (id: string) => ["worker", id] as const,
+  workerDetail: (id: string) => ["worker", id, "detail"] as const,
+  workerConfiguration: (id: string) => ["worker", id, "configuration"] as const,
+  configurationActivity: (scope: "cluster" | "worker", id: string, query: string, page: number) =>
+    [scope, id, "configuration-activity", query, page] as const,
+  workerMetric: (id: string, metric: string, range: string) => ["worker", id, "metric", metric, range] as const,
   settings: ["settings"] as const,
   activity: ["activity"] as const,
   policies: ["policies"] as const,
+  brokerQueues: (q: string) => ["broker", "queues", q] as const,
+  brokerMessages: (queue: string, q: string, type: string, page: number) => ["broker", queue, "messages", q, type, page] as const,
+  brokerMessage: (queue: string, messageId: string) => ["broker", queue, "message", messageId] as const,
 };
