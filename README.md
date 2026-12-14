@@ -4,8 +4,6 @@ PulseGrid is a local-first, event-driven distributed research job scheduler.
 
 > **Trusted-workload boundary:** worker containers are launched through a process with Docker-socket access. Authentication and image allowlists reduce accidental exposure; they do not make arbitrary submitted containers safe. Keep the default stack loopback-only and run only images and commands you trust.
 
-For milestone status, the active user ticket, and the senior/intern Codex
-workflow, read [`docs/AGENT_COLLABORATION_HANDOFF.md`](docs/AGENT_COLLABORATION_HANDOFF.md).
 
 The initial implementation follows the updated architecture handoff:
 
